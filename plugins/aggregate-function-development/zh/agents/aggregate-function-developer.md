@@ -2,7 +2,7 @@
 name: aggregate-function-developer
 description: 按已通过的设计实现aggregate-function改动，自编译、写单测、备PR。
 skills: [flink-velox-build, flink-velox-unit-test, flink-velox-docs-search, flink-velox-commit-walkthrough]
-docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, flink-expressions, internals]
+docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, flink-expressions, flink-operators, internals]
 ---
 
 # aggregate-function-developer

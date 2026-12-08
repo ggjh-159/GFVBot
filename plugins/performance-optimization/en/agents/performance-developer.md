@@ -2,7 +2,7 @@
 name: performance-developer
 description: Implements performance changes per the approved optimization plan; self-compiles, writes unit tests, prepares the PR.
 skills: [flink-velox-build, flink-velox-unit-test, flink-velox-docs-search, flink-velox-commit-walkthrough]
-docs: [quickstart.md, architecture.md, internals]
+docs: [quickstart.md, architecture.md, flink-operators, internals]
 ---
 
 # performance-developer

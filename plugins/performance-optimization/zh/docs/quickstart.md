@@ -16,7 +16,7 @@ gfvbot env && gfvbot env-init                    # 环境扫描与补齐
 
 ## 示例任务：提升nexmark q17在GFV上的吞吐比值（q17-throughput）
 
-一个典型任务——q17（按seller分组的多聚合）的GFV/原生吞吐比值偏低，定位瓶颈并优化：
+一个典型任务——q17（按auction＋day分组的8个聚合调用，其中3个带FILTER）的GFV/原生吞吐比值偏低，定位瓶颈并优化：
 
 1. **SPEC**：analyst经flink-velox-performance-verify跑基线（native r0/r1与gfv r0，p逐档），得`e2e/perf/REPORT.md`比值；填`spec.md`——优化对象与基线比值、目标比值、查询集无回归约束
 2. **设计**：填`design.md`——分层定位（比值＋8081 web UI反压/算子状态＋internals地图→归到Java侧/JNI边界/velox C++侧，每条带证据）、方案对比表（收益×风险×改动范围）、受影响文件、复测矩阵与回归集、风险与待裁决

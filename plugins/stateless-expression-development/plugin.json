@@ -33,6 +33,7 @@
       "verification.md",
       "architecture.md",
       "flink-expressions",
+      "flink-operators",
       "internals"
     ],
     "templates": [

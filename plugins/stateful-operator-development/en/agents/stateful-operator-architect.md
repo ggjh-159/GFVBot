@@ -2,7 +2,7 @@
 name: stateful-operator-architect
 description: Owns the SPEC (with feasibility assessment), the design, and the final summary for stateful-operator tasks.
 skills: [flink-velox-docs-search, flink-velox-stateful-spec-analysis, flink-velox-stateful-design-analysis]
-docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, nexmark-queries.md]
+docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, nexmark-queries.md, flink-operators]
 ---
 
 # stateful-operator-architect

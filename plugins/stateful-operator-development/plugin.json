@@ -35,6 +35,7 @@
       "nexmark-queries.md",
       "verification.md",
       "architecture.md",
+      "flink-operators",
       "stateful-operator-implementation.md",
       "internals"
     ],

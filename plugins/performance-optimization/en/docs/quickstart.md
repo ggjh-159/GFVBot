@@ -16,7 +16,7 @@ Benchmark environment first: the benchmark parameters (100M events, 50M tps, bla
 
 ## Example task: raising the GFV throughput ratio of nexmark q17 (q17-throughput)
 
-A typical task — q17 (multi-aggregate grouped by seller) shows a low GFV/native throughput ratio; localize the bottleneck and optimize:
+A typical task — q17 (8 aggregate calls grouped by auction and day, 3 of them with FILTER) shows a low GFV/native throughput ratio; localize the bottleneck and optimize:
 
 1. **SPEC**: the analyst runs the baseline via flink-velox-performance-verify (native r0/r1 and gfv r0 across parallelism levels), yielding the ratios in `e2e/perf/REPORT.md`; fill `spec.md` — optimization target and baseline ratios, target ratio, the no-regression constraint on the query set
 2. **Design**: fill `design.md` — layered localization (ratios + 8081 web UI backpressure/operator state + internals map → attribute to the Java side / JNI boundary / velox C++ side, each with evidence), plan comparison table (gain x risk x change scope), impacted files, re-measurement matrix and regression set, risks and pending decisions

@@ -33,6 +33,7 @@
       "nexmark-queries.md",
       "verification.md",
       "architecture.md",
+      "flink-operators",
       "internals"
     ],
     "templates": [
