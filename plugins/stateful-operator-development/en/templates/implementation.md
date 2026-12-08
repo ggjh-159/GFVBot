@@ -30,9 +30,10 @@ Changes beyond the design impact list: <none / itemized justification (a critica
 | Case group | Count | Pass | Fail |
 |---|---|---|---|
 | appendOnly/INSERT/mixed kinds | | | |
-| changelog assertions | | | |
-| snapshot/restore round-trip | | | |
-| rescale recovery | | | |
+| Changelog and created/restored semantics | | | |
+| Snapshot/restore through a real StatefulTask | | | |
+| Multi-stream, disjoint skip, and overlapping apply | | | |
+| Key/schema/lifecycle negatives and close idempotence | | | |
 
 Mapping to the design §7.1 matrix: <matched item by item / missing X, and why>
 
@@ -47,11 +48,13 @@ Failed-case handling: <none / per case: cause, fix or deferral reason>
 ## 5. Contract self-check (against the implementation-contract doc)
 
 - [ ] Flink-side transformation stays non-keyed
-- [ ] State access goes only through the `HeapKeyedStateBackend` typed API (no legacy-plane calls)
-- [ ] AggregatingState setAllocator/setOffsets precede the first `rows()` and restore (delete this line for non-Aggregating handles)
-- [ ] Unsupported rowKind fails loud, never silently dropped
-- [ ] `keyedBackend_->advance()` at batch boundaries
-- [ ] close() in reverse order: reset handles/backend/selector first, then call the base class
+- [ ] Create through the public `StateBackend::createKeyedStateBackend` wrapper (which dispatches to the `doCreateKeyedStateBackend` virtual) and use only the `KeyedStateBackend` typed API (no direct Heap construction or physical-key access)
+- [ ] Batch key/row views never escape their validity boundary; unstable cross-batch keys use `OwnedLogicalKey`
+- [ ] Aggregating wiring, distinct Aggregate instances, and operator-column declarations go through the descriptor (write "not applicable + reason" for non-Aggregating states)
+- [ ] Unsupported rowKinds/aggregate capabilities fail loud; accumulate/retract paths and record-count semantics match the design
+- [ ] After removing retired entries, each batch calls `commit()` then `reclaim()`; no view crosses that boundary
+- [ ] close() and destruction each invoke idempotent `releaseKeyedState()`: State -> selector -> backend close/reset while Aggregates remain alive; only close() subsequently calls base close
+- [ ] Checkpoint registration precedes beginRestore -> per-stream restore(source) -> completeRestore; the walk never nests restoreBytes
 - [ ] Plan constraints pinned as CHECKs (output schema, unsupported semantics)
 
 ## 6. General self-check

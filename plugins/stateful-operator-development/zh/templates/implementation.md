@@ -30,9 +30,10 @@
 | 用例组 | 数量 | 通过 | 失败 |
 |---|---|---|---|
 | appendOnly/INSERT/混合kinds | | | |
-| changelog断言 | | | |
-| snapshot/restore往返 | | | |
-| rescale恢复 | | | |
+| changelog与created/restored语义 | | | |
+| 真实StatefulTask snapshot/restore往返 | | | |
+| 多流、disjoint skip与overlap apply | | | |
+| Key/schema/生命周期反例与close幂等 | | | |
 
 与设计§7.1矩阵的对应：<逐条对上/缺X条，原因>
 
@@ -47,11 +48,13 @@
 ## 5. 契约自查清单（对照实现契约文档§分步实现）
 
 - [ ] Flink侧transformation保持非keyed
-- [ ] 状态只走`HeapKeyedStateBackend`typed API（无旧平面调用）
-- [ ] AggregatingState的setAllocator/setOffsets早于首次`rows()`与restore（非Aggregating删本条）
-- [ ] 不支持的rowKind fail loud，无静默丢弃
-- [ ] 批边界调用`keyedBackend_->advance()`
-- [ ] close()逆序：先reset句柄/后端/selector，再调基类
+- [ ] 经`StateBackend::createKeyedStateBackend`公共入口创建（内部由`doCreateKeyedStateBackend`虚函数分派），只走`KeyedStateBackend` typed API（不直接构造Heap或访问物理Key）
+- [ ] 批内Key/row view不越界；跨批非稳定Key使用`OwnedLogicalKey`
+- [ ] Aggregating经Descriptor完成Aggregate wiring、独立函数实例与operator columns声明（非Aggregating写"不适用＋理由"）
+- [ ] 不支持的rowKind/聚合能力fail loud；accumulate与retract路径及记录数语义符合设计
+- [ ] 每批清理退休Entry后依次调用`commit()`/`reclaim()`，view不跨过该边界
+- [ ] close()与析构分别调用幂等`releaseKeyedState()`：State→selector→backend close/reset且Aggregate仍存活；仅close()随后调用基类close
+- [ ] checkpoint先注册并走beginRestore→逐流restore(source)→completeRestore；walk不嵌套restoreBytes
 - [ ] 计划约束钉成CHECK（输出schema、不支持语义）
 
 ## 6. 通用自查清单

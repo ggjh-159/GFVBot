@@ -8,7 +8,7 @@ GFV全栈的源码级深入，[架构总览](../architecture.md)里的每个阶�
 | [表达式映射](expression-mapping.md) | 2 | RexNode表达式怎么变成Velox的TypedExpr；新函数两侧各要做什么 |
 | [计划序列化](plan-serde.md) | 3-4 | 计划怎么以JSON跨JNI、变成C++对象与算子链 |
 | [运行时执行](runtime-execution.md) | 5-6 | 每条记录的数据环：链切分、Arrow桥接、驱动循环、水位线、checkpoint、关闭 |
-| [stateful算子](stateful-operator.md) | 4-5 | StatefulOperator框架：事件模型、组合壳、状态与timer API、checkpoint/RocksDB直通 |
+| [stateful算子](stateful-operator.md) | 4-5 | StatefulOperator框架：事件模型、组合壳、typed/legacy状态与timer API、operator-owned backend的checkpoint |
 | [单元测试](unit-testing.md) | — | velox、velox4j、gluten-flink三仓的测试怎么写、怎么跑 |
 
 ## 约定

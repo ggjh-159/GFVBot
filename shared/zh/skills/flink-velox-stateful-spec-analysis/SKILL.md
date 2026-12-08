@@ -58,7 +58,7 @@ spec阶段architect的可行性分析程序：从任务描述出发判定目标�
 
 ### 第2步——设施查证，定B档
 
-- 按栈边界清点四区设施：状态句柄（`state/HeapKeyedStateBackend.h`）、算子壳与样板（`StatefulOperator.h`、`agg/GroupAggregator`）、计划节点与serde（`StatefulPlanNode.h`）、Java镜像与gluten接线（velox4j的`plan/`、gluten-flink的planner）。
+- 按栈边界清点四区设施：Key与typed状态面（`state/LogicalKey.h`、`state/KeyedStateBackend.h`、`state/State.h`、`state/TypedState.h`）、算子壳与样板（`StatefulOperator.h`、`agg/GroupAggregator`）、计划节点与serde（`StateKeySpec.h`、`StatefulPlanNode.h`）、Java镜像与gluten接线（velox4j的`plan/`、gluten-flink的planner）。
 - 每区一行：设施——复用/扩展/改框架——锚点；据此定B档。
 
 ### 第3步——查矩阵定结论
@@ -72,8 +72,8 @@ spec阶段architect的可行性分析程序：从任务描述出发判定目标�
 可行性节素材已由第1~3步产出；为SPEC其余节收集带锚点事实：
 
 - 目标与范围：目标一句话由任务愿望经第1步语义要点压缩；范围内取第2步将触达的设施层次；范围外每条排除给理由＋依据锚点（指向A档差距或约束清单）——排除项不许无据排除。
-- 接口规格：输入输出类型、值形态（RowContainer行/单值）、serde注册名候选——锚点取既有同类算子。
-- 行为规格：生命周期五步/七步在本算子的落位雏形、watermark默认级联——锚点取契约文档与GroupAggregator样板。
+- 接口规格：输入输出类型、值形态（opaque accumulator row/optional单值/list/map）、`StateKeySpec`与serde注册名候选——锚点取既有同类算子。
+- 行为规格：`initializeStateBackend`五步与`addInput`/`advance`七步在本算子的落位雏形、watermark默认级联——锚点取契约文档与GroupAggregator样板。
 - 验收标准与验证计划：可作基线的既有套件（GroupAggregatorTest、nexmark用例、e2e双端比对）——锚点取测试文件与用例库。
 - 任务节（task-name/日期/来源）是派发元数据，architect照实转写，本技能不产出。
 
