@@ -1,6 +1,8 @@
 # 有状态算子实现指南
 
-新增有状态算子的实现契约：typed keyed state后端提供什么保证、算子要实现什么、状态管理如何交给后端。本文是spec与design阶段的主要技术参考；算子壳、事件模型与任务驱动见[internals/stateful-operator.md](internals/stateful-operator.md)。
+新增有状态算子的实现契约：后端中立的 keyed state 提供什么保证、算子要实现什么、状态管理如何交给后端。本文是spec与design阶段的主要技术参考；算子壳、事件模型与任务驱动见[internals/stateful-operator.md](internals/stateful-operator.md)。
+
+接口基线：`bigo-sg/velox#111`（`6db2ef11b`）与其上的GroupAggregator `#86`（`7f000efe6`）。RocksDB引擎、跨后端checkpoint迁移与完整rescale流程不在该基线交付范围内。
 
 ## 总览
 
@@ -8,68 +10,79 @@
 gluten planner（Java）              velox native（C++）
 ──────────────────────             ─────────────────────────────────────────
 影子ExecNode                        StatefulTask
-  构造算子节点＋KeyedStateSpec       ├─ initializeState（params，records）
-  包进StatefulPlanNode              │    ├─ task级StateBackend（Heap｜RocksDB）
-  JSON跨JNI ───────────────►        │    ├─ 算子链initializeStateBackend
-GlutenOneInputOperator             │    └─ restoreState → initializeState
+  构造算子节点＋StateKeySpec         ├─ initializeState（params，records）
+  包进StatefulPlanNode              │    ├─ task级StateBackend
+  JSON跨JNI ───────────────►        │    ├─ 算子注册State并执行restore生命周期
+GlutenOneInputOperator             │    └─ completeRestore后才初始化运行
 （Flink侧保持非keyed）               StatefulOperator（keyed算子）
-                                      ├─ initialize（）              无状态设施
-                                      ├─ initializeStateBackend（）  建keyed后端
-                                      ├─ addInput（StreamElement）   主流程
-                                      └─ close（）
-                                    HeapKeyedStateBackend<RowContainerStateKey>
-                                      ├─ KeyTable：唯一key身份
-                                      ├─ 句柄注册表（one name one state）
-                                      └─ snapshot（）/restore（）：key-group分块
+                                      ├─ initialize()               无状态设施
+                                      ├─ initializeStateBackend()   建后端、注册State
+                                      ├─ addInput()/advance()       暂存与批处理
+                                      └─ close()/析构               幂等释放
+                                    KeyedStateBackend（非模板）
+                                      ├─ KeyIndex/KeySelector → LogicalKey
+                                      ├─ StateRegistry：按名管理StateStorage
+                                      ├─ typed State工厂 → erased storage
+                                      └─ snapshot/restore：流式checkpoint
+                                    HeapKeyedStateBackend
+                                      ├─ KeyTable：Heap key身份与引用计数
+                                      └─ StateTable/StateMap：Entry与COW快照
 ```
 
 | 层 | 职责 |
 |---|---|
-| 计划（gluten＋velox4j） | 算子节点、`KeyedStateSpec`（key通道＋类型，纯计划数据）、serde镜像 |
-| task（`StatefulTask`） | `KeyedStateBackendParameters`（maxParallelism与key-group子范围）、后端类型选择、checkpoint编排 |
-| 算子（`StatefulOperator`子类） | 生命周期实现、业务逻辑、changelog语义、descriptor与回调 |
-| 后端（`HeapKeyedStateBackend`） | key身份与探测、key-group分片、状态存取、物化回调、checkpoint读写、死key回收 |
+| 计划（gluten＋velox4j） | 算子节点、`StateKeySpec`（key通道＋类型，纯计划数据）、serde镜像 |
+| task（`StatefulTask`） | `KeyedStateBackendParameters`（后端类型、maxParallelism与key-group子范围）、checkpoint编排 |
+| 算子（`StatefulOperator`子类） | 生命周期、业务逻辑、changelog、Descriptor与聚合回调；不感知后端物理Key布局 |
+| keyed后端（`KeyedStateBackend`） | Key解析、typed State创建、同名State身份检查、批边界、checkpoint/restore与资源释放 |
+| Heap物理实现 | KeyTable intern、StateTable/StateMap Entry存储、accumulator RowContainer、Key回收与COW快照 |
 
 ## 后端契约
 
-状态交给后端后，后端承担的保证：
-
 | 保证 | 机制 |
 |---|---|
-| key身份唯一 | 后端构造时持有唯一KeyTable（key RowContainer＋hash表＋序列化器）；探测走`HashTable::groupProbe`，hash只做分桶，命中后逐列精确比较——碰撞的key不会并 |
-| 分片稳定 | `keyGroup = hash % maxParallelism`；后端只管`[startKeyGroup, start+num)`子范围；maxParallelism全生命周期不变，rescale后边界不移动 |
-| miss批物化 | 句柄`rows()`按批解析；miss的key一次物化新行并整批回调init——聚合初始化天然批式 |
-| 恢复落位 | key反序列化经KeyTable恢复私门探测；恢复的key与运行时probe的key落在同一行同一桶 |
-| 死key回收 | `advance()`只在批边界回收无引用的key行；snapshot前先回收，死key不过checkpoint |
-| 同名同实例 | 句柄按名注册，二次获取返回同实例；同名异类型CHECK失败 |
+| Key表示与后端解耦 | 算子、KeySelector、Backend和State统一使用非模板`LogicalKey{ops,handle,hash,keyGroup}`；Heap handle是KeyTable row，字节后端handle是encoded bytes view |
+| 物理操作封装 | `LogicalKeyOps`负责精确比较、当前后端serde、批量`extractKeyColumn`、restore构造与`materialize`；算子不得解引用handle或直接访问RowContainer |
+| probe不创建状态 | 一次probe按首次出现顺序返回`distinctKeys`，并给出输入行到distinct Key的`distinctOf`映射；Heap可intern Key row，但不会创建Value/List/Map/Aggregating Entry |
+| Key身份唯一 | Heap探测走`HashTable::groupProbe`，hash只负责定位，命中后精确比较；hash碰撞不会合并不同Key，restore也经同一KeyTable入口 |
+| Key所有权明确 | 批内view不得跨probe或跨`commit()/reclaim()`继续使用；Heap Entry通过引用计数固定Key row，非稳定bytes view跨批保存前必须物化为move-only `OwnedLogicalKey` |
+| 分片稳定 | `keyGroup = hash % maxParallelism`；后端只服务`[startKeyGroup,start+num)`；空Key集合表示global state，公共wrapper要求当前subtask从key group 0开始 |
+| State身份一致 | `StateRegistry + StateMeta`按name复用底层storage，并检查StateKind、Namespace kind/schema/runtime type、Value schema及有序runtime types；factory成功后才注册 |
+| 聚合新Entry可判定 | `AggregatingState::rows()`批量返回opaque accumulator rows和`created`；首见或删除后重建为true，跨批已存在及restore恢复的Entry为false |
+| 批边界显式 | `commit()`提交后端仍持有的变更，`reclaim()`释放无Entry引用的资源；两者分开，Heap可原地提交，但所有后端都遵守同一调用契约 |
 
-key的呈现是`RowContainerStateKey`：key行指针视图＋构造时缓存的hash/keyGroup。key列类型支持定宽标量与varchar/varbinary；复杂类型需先归约为标量列。
+Key列当前支持定宽标量与varchar/varbinary；复杂类型需先归约为可支持的标量列。默认构造的空`LogicalKey`只作容器占位，不能进入State存储。
 
 ## 状态句柄选型
 
-| 句柄 | descriptor | 值形态 | 适用 |
+新算子使用`KeyedStateBackend`上的typed工厂；下列句柄都直接接收`LogicalKey`，不再带K模板：
+
+| 句柄 | descriptor | 算子侧值形态与语义 | 适用 |
 |---|---|---|---|
-| `AggregatingState<K,N>` | accumulators＋init/merge回调 | RowContainer行，accumulator布局（与HashAggregation行同构） | 聚合：函数原地更新slot |
-| `ValueState<K,N,V>` | `TypeSerializer<V>` | 单值 | 每key标量（latest值、标记） |
-| `ListState<K,N,T>` | `TypeSerializer<T>` | vector<T> | 每key追加序列 |
-| `MapState<K,N,UK,UV>` | key/value序列化器 | map<UK,UV> | 每key子索引（join、rank） |
+| `TypedAggregatingState<N>` | `AggregatingStateDescriptor` | opaque accumulator row；布局与HashAggregation同构 | 聚合：函数更新accumulator slot |
+| `TypedValueState<N,V>` | `ValueStateDescriptor<V>` | `std::optional<V>`区分miss与已存储的0；pointer-like null update等同remove | 每key单值、标记 |
+| `TypedListState<N,T>` | `ListStateDescriptor<T>` | list元素；miss表现为空list，null元素可保留 | 每key追加序列 |
+| `TypedMapState<N,UK,UV>` | `MapStateDescriptor<UK,UV>` | 区分UK不存在与UK存在但UV为null；put保存owning UK/UV | 每key子索引（join、rank） |
 
-namespace类型`N`：无分区语义用`VoidNamespace`；同key多逻辑分区（窗口）用自定义`Namespace`。
+namespace类型`N`：无第二维分区语义用`VoidNamespace`；窗口等场景使用具体Namespace。具体类型提供静态`kKind`、`equals/hash/clone`，由`NamespaceSerializerTraits<N>`创建serializer；不要求默认构造。storage使用运行期`Namespace`，typed adapter保留编译期N检查。
 
-Aggregating回调契约：
+legacy `ValueState<K,N,V>`、`ListState<K,N,T>`、`MapState<K,N,UK,UV>`只服务尚未迁移的算子。typed句柄不继承legacy接口；尤其不要把typed ValueState的optional语义与legacy可空指针语义混用。
 
-- `initRows(rows, numRows)`：miss批物化时整批调用，算子侧包装`Aggregate::initializeNewGroups`；
-- `mergeRow(row, columns)`：恢复时把单行intermediate列合入新构行，算子侧包装`addSingleGroupIntermediateResults`；
-- state层不依赖任何Aggregate设施——行构造与checkpoint往返全部经accumulators数组与两个回调；
-- descriptor闭包捕获算子裸指针，被捕获对象的生命周期必须不短于句柄。
+Aggregating Descriptor与回调契约：
+
+- `aggregates`与`accumulators`按相同顺序一一对应；State构造value storage时完成每个Aggregate的allocator/offset wiring，算子不再调用`valueRows()`、`setAllocator()`或`setOffsets()`。
+- `initializeRows(rows,numRows)`：miss批物化时整批调用，包装`Aggregate::initializeNewGroups`。
+- `mergeRow(row,columns)`：restore时State先经`initializeRows`构造并初始化新行，再调用本回调把单行intermediate列经`addSingleGroupIntermediateResults`合入；回调自身不重复初始化。
+- `setOperatorColumns({BIGINT()},{0})`可声明算子自有dependent列；当前只支持BIGINT。State负责显式初始化、读写承载及snapshot/restore，列布局进入value schema，不创建隐藏Aggregate。
+- Aggregate指针与回调均为non-owning；每个Descriptor使用独立Aggregate实例，且Aggregate与算子回调捕获对象必须活到State和backend释放之后。
 
 ## 分步实现
 
 ### 1 计划节点（三仓镜像）
 
-- velox：`StatefulPlanNode.h`加节点类（参照`GroupAggregationNode`：handler子节点＋`KeyedStateSpec`）；serialize/create/registerSerDe三件套。
-- velox4j：`plan/`下同名同字段镜像类＋`stateful/KeyedStateSpec`；serde注册名与C++完全一致。
-- `KeyedStateSpec`只含key通道与类型——运行期后端不在此层建：key-group范围只存在于task参数，算子的`initializeStateBackend`才建后端。
+- velox：`StatefulPlanNode.h`加节点类（参照`GroupAggregationNode`：handler子节点＋`StateKeySpec`）；实现serialize/create/registerSerDe三件套。
+- velox4j：提供与目标分支一致的`StateKeySpec`镜像及serde注册；C++类名已由`KeyedStateSpec`改为`StateKeySpec`，但计划字段和C++ accessor仍叫`keyedStateSpec`，不要顺手改字段名。
+- `StateKeySpec`只含key通道与类型；后端类型和key-group范围来自task参数，运行期backend只在`initializeStateBackend`创建。
 
 ### 2 planner分派
 
@@ -80,33 +93,18 @@ Aggregating回调契约：
 | 钩子 | 职责 | 纪律 |
 |---|---|---|
 | 构造 | 持节点指针 | 计划约束钉成CHECK（输出schema、不支持的语义） |
-| `initialize()` | 无状态设施（聚合函数经`makeAggregateInfos`） | 不碰state |
-| `initializeStateBackend()` | 建keyed后端（下方五步） | keyed算子专属钩子 |
-| `addInput()` | 主流程（下方七步范式） | 事件分派＋业务＋changelog |
-| `close()` | reset句柄/后端/selector，再调基类 | 逆序释放 |
-
-范本摘录（`GroupAggregator::initialize`，聚合设施属无状态阶段）：
-
-```cpp
-void GroupAggregator::initialize() {
-  StatefulOperator::initialize();
-  const auto& handler = *node_->aggregation();
-  aggregates_ = makeAggregateInfos(
-      handler.aggregates(),
-      handler.inputType(),
-      handler.outputType(),
-      numKeys_,
-      op()->operatorCtx()->driverCtx()->queryConfig(),
-      memoryPool());
-}
-```
+| `initialize()` | 无状态设施（如聚合函数经`makeAggregateInfos`） | 不碰state；retract计划在此时检查`RetractableAggregate`能力 |
+| `initializeStateBackend()` | 建keyed后端、绑定selector、注册全部checkpointed State | 必须先于restore完成注册 |
+| `addInput()` | 暂存待处理StreamElement | GroupAggregator在此校验没有未处理输入，不执行聚合 |
+| `advance()` | 执行批处理、changelog、清理与批边界 | 空输入直接返回；处理后不得继续使用本批Key/row view |
+| `close()`与析构 | 共用幂等`releaseKeyedState()`；仅`close()`随后调用基类close | State→selector→backend close/reset；保证Aggregate仍存活 |
 
 `initializeStateBackend`五步：
 
-1. `createKeyedStateBackend<K>(*stateBackend, spec, memoryPool())`建后端——唯一创建入口，maxParallelism与key-group范围由入口内读task参数；
-2. `KeySelector(backend->keyIndex(), spec.keyChannels())`绑定key表；
-3. 构造descriptor，`getOrCreateXxxState<N>()`取句柄；
-4. AggregatingState接线：`setAllocator`＋`setOffsets(valueRows->columnAt(i)…)`——必须早于首次`rows()`与restore（miss物化与恢复都建行）；
+1. `stateBackend->createKeyedStateBackend(spec,memoryPool())`经公共创建入口建后端；公共wrapper检查global Key是否位于key group 0所属subtask。
+2. `KeySelector(backend->keyIndex(),spec.keyChannels())`绑定后端KeyIndex；selector不再带模板。
+3. 构造Descriptor；Aggregating需同时提供Aggregate指针、accumulators及init/merge回调。
+4. 在创建State前声明operator columns，再经`getOrCreateXxxState<N,...>()`取得typed句柄；wiring由State完成。
 5. 调基类实现转发下游。
 
 范本摘录（`GroupAggregator::initializeStateBackend`）：
@@ -114,151 +112,99 @@ void GroupAggregator::initialize() {
 ```cpp
 void GroupAggregator::initializeStateBackend(StateBackend* stateBackend) {
   const auto& spec = *node_->keyedStateSpec();
-  keyedBackend_ = createKeyedStateBackend<RowContainerStateKey>(
-      *stateBackend, spec, memoryPool());
+  keyedBackend_ = stateBackend->createKeyedStateBackend(spec, memoryPool());
   keySelector_ = std::make_unique<KeySelector>(
       keyedBackend_->keyIndex(), spec.keyChannels());
 
+  std::vector<exec::Aggregate*> functions;
   std::vector<exec::Accumulator> accumulators;
-  accumulators.reserve(aggregates_.size());
   for (const auto& aggregate : aggregates_) {
+    functions.push_back(aggregate.function.get());
     accumulators.emplace_back(
         aggregate.function.get(), aggregate.intermediateType);
   }
   AggregatingStateDescriptor descriptor(
       "group-agg-accumulators",
+      std::move(functions),
       std::move(accumulators),
       [this](char** rows, size_t numRows) { initializeRows(rows, numRows); },
       [this](char* row, const std::vector<VectorPtr>& columns) {
         mergeRow(row, columns);
       },
       memoryPool());
+  const bool countsInOperatorColumn =
+      needRetraction_ && recordCounter_ == nullptr;
+  if (countsInOperatorColumn) {
+    descriptor.setOperatorColumns({BIGINT()}, {0});
+  }
   state_ =
       keyedBackend_->getOrCreateAggregatingState<VoidNamespace>(descriptor);
-
-  // Wire before the first rows() call (and before restore, which also
-  // materializes rows): the aggregate functions must write the offsets the
-  // value container actually laid out.
-  auto* valueRows = state_->valueRows();
-  for (size_t i = 0; i < aggregates_.size(); ++i) {
-    auto& function = aggregates_[i].function;
-    function->setAllocator(&valueRows->stringAllocator());
-    const auto rowColumn = valueRows->columnAt(static_cast<int32_t>(i));
-    function->setOffsets(
-        rowColumn.offset(),
-        rowColumn.nullByte(),
-        rowColumn.nullMask(),
-        rowColumn.initializedByte(),
-        rowColumn.initializedMask(),
-        valueRows->rowSizeOffset());
+  if (countsInOperatorColumn) {
+    recordCounter_ = std::make_unique<RecordCounter>(state_.get(), 0);
   }
 
   StatefulOperator::initializeStateBackend(stateBackend);
 }
 ```
 
-创建入口定义在`state/HeapKeyedStateBackend.h`，是自由模板函数：key类型K（StateKey子类）只有算子能命名，虚函数不能是模板，入口因此不能是`StateBackend`的虚成员——基类上的pre-generic工厂留给未迁移算子。入口按task后端声明类型分派：声明了无引擎的类型（当前ROCKSDB）在算子初始化期即`VELOX_UNSUPPORTED`fail loud，不静默回落heap。
+公开`createKeyedStateBackend`是非虚wrapper，不是自由模板函数：它先执行公共检查，再分派到受保护的`doCreateKeyedStateBackend`虚函数。`HashMapStateBackend`创建Heap后端；声明ROCKSDB在引擎落地前直接`VELOX_UNSUPPORTED`，不静默回落Heap。
 
-`addInput`七步范式（`GroupAggregator`为范例）：
+`addInput`/`advance`七步范式（`GroupAggregator`为范例）：
 
-1. cast成`StreamRecord`并校验rowKind——不支持的kind必须fail loud，禁止静默丢弃；
-2. `keySelector_->probe(input)`：一次probe得到每行key、distinctKeys与newGroups；
-3. `state_->rows(distinctKeys, ns, outRows)`批解析状态行（miss触发init回调）；
-4. 业务逻辑原地更新状态行（`addRawInput`等）；
-5. changelog规划：新key发+I；值变发(-U＋)+U（-U仅当计划要求update-before）；未变不输出；
-6. 组装`StreamRecord`（key列按发射索引从keyRowContainer提取，值列按kind选前后镜像）→`pushOutput`；
-7. 批边界`keyedBackend_->advance()`。
+1. `addInput`暂存`StreamRecord`；`advance`取走待处理记录并对空批次返回。
+2. `keySelector_->probe(input)`得到`distinctKeys/distinctOf`；不再从probe读取`newGroups`。
+3. `state_->rows(distinctKeys,ns,stateRows,created)`解析accumulator rows；同时提取批前final values，retract计划还提取批前记录数。
+4. 按RowKind拆分：`+I/+U`经`addRawInput`累计，`-U/-D`经`RetractableAggregate::retractRawInput`撤回；两条路径共用常量参数、输入列与FILTER mask处理，不支持的能力在初始化或输入入口fail loud。
+5. 提取批后值并规划changelog：insert-only路径由`created`与值变化决定；retract路径由批前/批后记录数与值变化共同决定。
+6. 组装并`pushOutput`：Key列经`KeySelector::extractKeyColumn`读回；`-U/-D`取批前镜像，`+I/+U`取批后镜像。
+7. 删除应退休的Key，随后`keyedBackend_->commit()`与`reclaim()`；本批Key与row handles到此结束。
 
-范本摘录（`GroupAggregator::addInput`；`resolveKeys`＝第2/3步、`accumulateInput`＝第4步、`planEmission`＝第5步、`buildEmitRecord`＝第6步）：
+changelog与retract的关键口径：
 
-```cpp
-void GroupAggregator::addInput(StreamElementPtr input) {
-  auto record = std::static_pointer_cast<StreamRecord>(input);
-  checkInputRowKinds(*record);            // 1. cast＋rowKind校验
-  const auto& inputVector = record->record();
-  const auto numRows = inputVector->size();
-  if (numRows == 0) {
-    return;
-  }
-
-  const auto numDistinct = resolveKeys(inputVector);  // 2/3. probe＋状态行解析
-
-  // Previous final values, before this batch accumulates.
-  const auto prevValues = extractFinalValues(stateRows_.data(), numDistinct);
-
-  accumulateInput(inputVector, numRows);  // 4. 业务逻辑原地更新
-
-  const auto newValues = extractFinalValues(stateRows_.data(), numDistinct);
-  planEmission(prevValues, newValues);    // 5. changelog规划
-
-  if (!emitRowKeys_.empty()) {
-    pushOutput(buildEmitRecord(prevValues, newValues));  // 6. 组装＋输出
-  }
-
-  // Batch boundary: reclaim key rows no state entry references any more.
-  keyedBackend_->advance();              // 7. 批边界回收
-}
-```
+- Insert-only路径：新建Entry发`+I`；已有Entry值变化时，按计划发`-U/+U`或仅`+U`；未变化不输出；restore的Entry不是新Entry。
+- retract计划优先复用合格的计划内`count(*)`，否则使用算子自有BIGINT dependent列；该`count(*)`也必须支持retraction。
+- 首见Key只有本批净记录数为正才发`+I`，否则清理且不输出；存活Key恰好归零时用批前镜像发`-D`并清状态；负计数仍保持存活。
+- 当前测试中的可撤回COUNT/SUM是test-local fixtures，只证明算子控制流；生产retract验收仍需真实可撤回聚合函数。
 
 水位线默认级联即可；仅事件时间算子（窗口类）需要覆写`processWatermark`。
 
 ### 4 gluten接线
 
 - 影子覆盖Flink包名内的ExecNode：`translateToPlanInternal`构造velox4j节点树包进`StatefulPlanNode`，operator用`GlutenOneInputOperator`。
-- 铁律：**Flink侧transformation保持非keyed**。key归velox所有（`KeyedStateSpec`喂C++后端），路由由C++ StreamPartition决定；声明Flink key selector会让runtime用Flink哈希重算key group并对照KeyGroupRange断言，与velox路由在并行度>1时冲突。
+- 铁律：**Flink侧transformation保持非keyed**。Key归Velox所有（`StateKeySpec`喂C++后端），路由由C++ StreamPartition决定；声明Flink key selector会让runtime用Flink哈希重算key group并对照KeyGroupRange断言，与Velox路由在并行度>1时冲突。
 
 ### 5 checkpoint
 
-- 算子经`keyedStateBackend()`访问器暴露后端；快照与恢复的字节持久化由task侧checkpoint编排驱动。
-- snapshot布局：header（maxParallelism、key-group范围、flags）→schema表（key schema＋每状态namespace/value schema）→按key group升序逐状态条目→CRC32尾。
-- restore校验：CRC；maxParallelism必须相等（它定义key-group空间）；schema表与已注册状态逐一对照；流范围与本后端相交即收、范围外跳过——天然支持rescale分片恢复。
-- 恢复顺序与Flink相反：先注册状态、后restore。句持有自己的表，restore直接分派给已注册句柄，无需backend级表注册处。
+- `StatefulOperator`基类持有operator-owned backend；checkpoint walk经`ownedKeyedStateBackend()`收集和恢复，无需每个算子重写持久化代码。
+- 公共流式接口是`snapshot(CheckpointSink&)`与`restore(CheckpointSource&)`；`snapshotBytes()/restoreBytes()`只是内存便捷入口。snapshot先执行commit/reclaim。
+- 外层walk记录使用`VSKR` envelope：magic、独立envelope version、planNodeId与payload length。外来记录跳过；本协议记录出现未知版本、截断、长度越界或尾部多余字节时fail loud。
+- 内层CheckpointStream保持v1：header（maxParallelism、key-group范围、flags）→schema表→按key group写Entry→CRC32。`StateKind`与`type_index`只用于进程内检查，不加入线上格式。
+- 恢复生命周期固定为：construct→注册State→`beginRestore`→对每条匹配记录直接`restore(source)`→`completeRestore`→running。walk不得对每条记录再调用自带begin/complete的`restoreBytes`。
+- restore先验证完整schema table，再写Entry；未知或不兼容State必须在任何Entry写入前失败。恢复Key经当前后端KeyOps/KeyTable构造，与运行期同值Key保持同一身份。
+- 非重叠key-group流在header/CRC校验后计数并跳过；重叠流只恢复分配给当前后端的key groups。多流顺序恢复、同键后写赢不等于已经交付完整rescale；记录保存、Java Union State和rescale编排仍是独立工作。
+- StateMap snapshot使用move-only RAII guard；backend与operator close均幂等。当前快照同步执行，异步深拷贝、跨后端迁移、TTL与schema evolution不在现行契约内。
 
 ### 6 测试
 
-fixture摘录（`GroupAggregatorTest`，`SetUp`核心）：
-
-```cpp
-class GroupAggregatorTest : public exec::test::OperatorTestBase {
- protected:
-  void SetUp() override {
-    OperatorTestBase::SetUp();
-    aggregate::prestosql::registerAllAggregateFunctions();
-    // Flink的avg语义覆盖presto基线（overwrite注册）
-    aggregate::flinksql::registerAggregateFunctions();
-
-    core::PlanFragment planFragment;  // 一个ValuesNode即可
-    executor_ = std::make_shared<folly::CPUThreadPoolExecutor>(1);
-    task_ = exec::Task::create(
-        "GroupAggregatorTest_task", std::move(planFragment), 0,
-        core::QueryCtx::create(executor_.get()),
-        exec::Task::ExecutionMode::kParallel);
-    driver_ = exec::Driver::testingCreate();
-    driverCtx_ = std::make_unique<exec::DriverCtx>(task_, 0, 0, 0, 0);
-    driverCtx_->driver = driver_.get();
-
-    taskBackend_ = std::make_unique<HashMapStateBackend>(
-        std::make_shared<const KeyedStateBackendParameters>(
-            StateBackendType::HEAP, "job", "group-agg"));
-  }
-```
-
-- fixture：`OperatorTestBase`；注册所需聚合函数；`HashMapStateBackend`＋`KeyedStateBackendParameters`充当task级backend；
-- 下游用收集型`StatefulOperator`；算子按生产生命周期顺序构造：`initialize()`→`initializeStateBackend()`；
-- 输入三类：appendOnly（无rowKind列）、显式INSERT rowKind、混合kinds；
-- 持久化：`snapshot()`→新算子`restore()`→继续喂数据断言等价；rescale用不同key-group范围恢复部分流；
-- 后端设施单测见`StateBackendTest`（含创建入口分派）、`CheckpointFormatTest`、`StateKeyTest`、`KeySelectorTest`；checkpoint链路walk（无legacy handler也走全链）见`StatefulOperatorCheckpointTest`。
+- 公共契约：`KeyedStateBackendContractTest`同时跑Heap与独立byte-key backend，覆盖Value/List/Map/Aggregating、Key所有权、生命周期、多流恢复、operator columns及非重叠skip；不能用Heap内部接口代替公共面验证。
+- 后端设施：`StateBackendTest`、`StateKeyTest`、`KeySelectorTest`、`CheckpointFormatTest`与`StatefulOperatorCheckpointTest`覆盖碰撞、null/composite/global Key、schema/type冲突、corrupt bytes、envelope与close幂等。
+- 算子：`GroupAggregatorTest`覆盖SUM、多聚合、AVG多列accumulator、批内去重、常量、mask、changelog、unsupported plans、record counter及析构不close。
+- 持久化必须包含真实`StatefulTask`链路：预热状态→snapshot→第二个task从checkpoint records初始化→继续输入，断言accumulator延续且恢复Entry不重新发`+I`。
+- retract路径区分test-local控制流验证与生产函数验证；operator-owned计数列需覆盖初始化、加减、归零`-D`、删除重建和snapshot/restore。
+- 多流测试覆盖disjoint skip与overlap apply；不得把这些局部契约写成完整rescale已验收。
 
 ## 陷阱
 
 | 症状 | 成因 | 规避 |
 |---|---|---|
 | 并行度>1时Flink断言key group不一致 | Flink侧transformation被声明成keyed | transformation保持非keyed |
-| accumulator写坏或崩溃 | setAllocator/setOffsets晚于首次`rows()`或restore | 建句柄后立刻接线 |
-| 句柄析构踩空 | descriptor闭包持算子裸指针，算子先亡 | close()先reset句柄；被捕获对象生命周期≥句柄 |
-| `VELOX_NYI: … not available on the heap backend` | 走了旧状态API（基类工厂/`StreamOperatorStateHandler`） | 新算子一律用`HeapKeyedStateBackend`模板方法（typed API） |
-| 初始化即`VELOX_UNSUPPORTED: The RocksDB keyed state backend is not implemented` | task后端声明了ROCKSDB，typed创建入口无该引擎 | 现行仅HEAP可用——后端声明不带未实现类型 |
-| 恢复被拒：maxParallelism mismatch | maxParallelism改变即key-group空间改变 | 全生命周期固定 |
-| 恢复被拒：schema或状态不匹配 | 状态未注册先恢复，或schema漂移 | 先注册后恢复；schema演进需版本化 |
-| key列含array/map/row报错 | key相等性只支持定宽标量＋varchar/varbinary | key用标量列或先归约 |
-| 死key行跨checkpoint | `advance()`未在批边界调用 | 每批末尾调用；snapshot前自动回收 |
+| 后端无法替换或Key读取错误 | 算子解引用handle、直接访问KeyTable/RowContainer | 只传递`LogicalKey`，经`extractKeyColumn`读列 |
+| 跨批Key悬空或指向复用buffer | 保存了批内LogicalKey/bytes view | 使用稳定后端引用或`OwnedLogicalKey`物化 |
+| accumulator写坏、串线或析构踩空 | 算子手工接线、多个State共享同一Aggregate实例，或Aggregate过早销毁 | Descriptor一次完成wiring；每Descriptor独立函数实例；State/backend先于Aggregate释放 |
+| 状态接口语义混乱 | 新算子走legacy工厂/`StreamOperatorStateHandler`，或混用legacy与typed State | 经`StateBackend`公共创建入口创建，使用`KeyedStateBackend` typed API |
+| 初始化即RocksDB unsupported | 把扩展契约误当成已实现的RocksDB引擎 | 当前仅HEAP可用；ROCKSDB保持fail loud |
+| global Key落在错误subtask或分片漂移 | global subtask不含key group 0，或maxParallelism改变 | 公共wrapper检查起点；maxParallelism全生命周期固定 |
+| 恢复被拒或写入半恢复状态 | State未注册、schema/type漂移，或运行中再次restore | 先注册并验证完整schema，再写Entry；严格走restore阶段 |
+| checkpoint生命周期嵌套错误 | walk中对每条流调用`restoreBytes` | 外层只配对一次begin/complete，每条流直接`restore(source)` |
+| key列含array/map/row报错 | 当前Key编解码只支持定宽标量＋varchar/varbinary | Key用支持的标量列或先归约 |
+| 死Key行跨checkpoint或本批view提前失效 | 未调用commit/reclaim，或在reclaim后继续使用view | 每批末尾依次commit/reclaim；snapshot自动先执行；view不跨边界 |

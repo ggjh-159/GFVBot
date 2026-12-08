@@ -31,7 +31,7 @@ Reuse disposition enumeration — a disposition for every facility; facilities n
 
 | Facility | Disposition (reuse directly / reuse with modification / build new / not adopted) | Notes (modification points or rejection reason) |
 |---|---|---|
-| <operator shell / KeySelector / handles / serializers / ...> | | |
+| <operator shell / KeySelector / LogicalKey / typed State / serializers / ...> | | |
 
 Semantic gap: <one sentence on the gap between Flink semantics and the velox status quo>
 
@@ -41,21 +41,21 @@ Semantic gap: <one sentence on the gap between Flink semantics and the velox sta
 
 | Item | Value | Basis (contract doc, state-handle selection) |
 |---|---|---|
-| Handle | <Aggregating/Value/List/Map>State | |
+| Handle | <TypedAggregating/TypedValue/TypedList/TypedMap>State | |
 | Namespace | <VoidNamespace / custom Namespace> | |
-| Value shape | <RowContainer row / single value / vector / map> | |
+| Value shape | <opaque accumulator row / optional single value / list / map> | |
 
 ### 3.2 Lifecycle pattern placement
 
 - Stateless facilities built in `initialize()`: <e.g. aggregate functions via makeAggregateInfos>
-- `initializeStateBackend()` five steps placement: <each step mapped to this operator's concrete objects; step one always goes through the createKeyedStateBackend creation entry>
-- `addInput()` seven steps placement: <each step mapped to this operator's concrete actions; for changelog, state the +I/-U/+U trigger conditions>
-- Iron-rule check: the Flink-side transformation stays **non-keyed**; state access goes only through the `HeapKeyedStateBackend` typed API (never the base-class factories or the legacy `StreamOperatorStateHandler` plane).
+- `initializeStateBackend()` five steps placement: <each step mapped to this operator's concrete objects; step one always goes through the public `StateBackend::createKeyedStateBackend` wrapper, which dispatches to `doCreateKeyedStateBackend`>
+- `addInput()`/`advance()` seven-step placement: <each step mapped to concrete actions; state the +I/-U/+U/-D triggers and the source of created>
+- Iron-rule check: the Flink-side transformation stays **non-keyed**; create state through the public `StateBackend::createKeyedStateBackend` wrapper and use only the `KeyedStateBackend` typed API (no direct Heap construction and no legacy `StreamOperatorStateHandler` plane).
 
 ### 3.3 Planning and dispatch
 
 - Plan node: velox node class `<XxxNode>` (`StatefulPlanNode.h`) plus the velox4j mirror class plus serde registration name `<the exact same name>`
-- `KeyedStateSpec`: key channels `<channels>` and key types `<types>`
+- `StateKeySpec`: key channels `<channels>` and key types `<types>`; the JSON field and C++ accessor remain `keyedStateSpec`
 - Planner dispatch: essentials of the `transformXxxOperator` branch
 - Gluten wiring: shadow override of `<StreamExecXxx>`, operator via `GlutenOneInputOperator`
 
@@ -67,33 +67,38 @@ Semantic gap: <one sentence on the gap between Flink semantics and the velox sta
 | velox | `velox/experimental/stateful/StatefulPlanner.cpp` | dispatch branch |
 | velox | `velox/experimental/stateful/<dir>/<Operator>.h/.cpp` | new operator |
 | velox | `velox/experimental/stateful/tests/<Test>.cpp` | unit tests |
-| velox4j | `plan/<Node>.java` plus `stateful/KeyedStateSpec` | mirror class |
+| velox4j | `plan/<Node>.java` plus `stateful/StateKeySpec` | mirror class and target-branch serde-name check |
 | gluten | `planner/.../StreamExec<Xxx>.java` | shadow override |
 
 ## 5. Execution and data flow
 
-- Placement of every step input → probe → state resolution → business logic → changelog → output: <per the seven-step pattern, item by item, with anchors>
+- Placement of input -> addInput stash -> advance -> probe -> state resolution -> business logic -> changelog -> output: <per the seven-step pattern, item by item, with anchors>
 - Alignment list: behavior points checked one by one — Flink behavior (file:line) + this design's handling + alignment grade (exact / equivalent / consistent / phased / trimmed); equivalence needs an equivalence argument, trimming must carry a ruling basis
 - Watermark handling: <default cascade / the reason to override `processWatermark`>
-- Batch-boundary action: <when `advance()` reclaims>
+- Key-view invalidation: <next probe and commit/reclaim; where OwnedLogicalKey is required>
+- Accumulator row-handle invalidation: <the same state's next rows()/row(), remove(), and backend commit/reclaim>
+- Batch-boundary action: <when commit()/reclaim() run after removing retired entries>
 
 ## 6. Checkpoint semantics
 
-- State entries and schema: <value schema per handle>
-- Recovery constraints: <maxParallelism pinned; register-before-restore placement>
+- State entries and schema: <value schema per handle; Aggregating includes spillTypes and the operator-dependent layout>
+- Registration and recovery constraints: <construct -> register -> beginRestore -> per-stream restore(source) -> completeRestore -> running; validate the complete schema before entry writes>
+- Walk records and multi-stream handling: <VSKR magic/version, planNodeId, payload length; disjoint skip and overlapping apply>
+- Scope boundary: <never describe record retention, Java Union State, complete rescale, the RocksDB engine, or cross-backend migration as delivered>
 
 ## 7. Test strategy
 
-### 7.1 Unit-test matrix (model on the `GroupAggregatorTest` fixture; excerpt in `docs/gfvbot/shared/stateful-operator-implementation.md`)
+### 7.1 Unit-test matrix (model on `GroupAggregatorTest` and `docs/gfvbot/shared/stateful-operator-implementation.md` §6)
 
 | Case | Input | Expected | Coverage intent |
 |---|---|---|---|
 | appendOnly | | | no rowKind column |
 | explicit INSERT | | | rowKind validation |
-| mixed kinds | | | <supported kind combinations> |
-| changelog assertions | | | +I/-U/+U firing and suppression |
-| snapshot/restore round-trip | | | post-restore feed equivalence |
-| rescale recovery | | | partial key-group ranges |
+| mixed kinds | | | <supported combinations; retract-function capability and validation boundary> |
+| changelog assertions | | | +I/-U/+U/-D firing and suppression; no repeated +I for restored entries |
+| snapshot/restore round-trip | | | equivalent continued input after recovery through a real StatefulTask |
+| Multi-stream and key-group ranges | | | disjoint skip, overlapping apply, last-write-wins; do not present this as complete rescale |
+| Key/schema/lifecycle negatives | | | hash collisions, cross-batch views, same-name type conflicts, unknown states, bad envelopes, close idempotence |
 
 ### 7.2 End-to-end
 
@@ -106,13 +111,16 @@ Semantic gap: <one sentence on the gap between Flink semantics and the velox sta
 | Pitfall (contract doc, pitfalls) | Applies? | Mitigation placement |
 |---|---|---|
 | Flink side declared keyed | | transformation non-keyed |
-| setAllocator/setOffsets wiring timing | | |
-| descriptor closure lifetime | | close() resets in reverse order |
-| Legacy state API misuse | | typed API |
-| maxParallelism drift | | pinned for the whole lifetime |
-| Schema drift / register before restore | | |
-| Key columns with complex types | | |
-| Dead keys across checkpoints | | advance() at batch boundaries |
+| Operator accesses backend-specific physical keys | | LogicalKey plus extractKeyColumn |
+| Batch-scoped key view expires across batches | | stable reference or OwnedLogicalKey |
+| Aggregate wiring/instance/lifetime error | | descriptor wiring; distinct instances; state/backend released first |
+| Legacy and typed state planes mixed | | StateBackend public creation entry plus KeyedStateBackend typed API |
+| Unimplemented RocksDB path used | | HEAP only today; ROCKSDB fails loud |
+| Global-key placement or maxParallelism drifts | | key-group-0 check; maxParallelism pinned |
+| Schema drift / missing registration / wrong restore phase | | validate the complete schema first; strict lifecycle |
+| Walk nests restoreBytes | | one outer begin/complete pair, restore(source) per stream |
+| Key columns with complex types | | supported scalar columns or reduce first |
+| Dead keys cross checkpoints or views cross batch boundaries | | commit/reclaim each batch and before snapshot; never retain views |
 
 ## 9. Limitations
 

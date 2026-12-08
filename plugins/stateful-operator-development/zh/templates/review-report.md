@@ -35,7 +35,7 @@
 | 审计项 | 判定 | 依据 |
 |---|---|---|
 | 在SPEC范围内，超范围项已回写SPEC | | |
-| 契约对照完整（句柄选型/生命周期五步七步/铁律，DESIGN§3） | | |
+| 契约对照完整（typed句柄选型/initializeStateBackend五步/addInput与advance七步/铁律，DESIGN§3） | | |
 | 受影响层次齐备（velox节点/算子/测试、velox4j镜像、gluten覆盖） | | |
 | 引用具体路径/类名/命令，无泛泛描述 | | |
 | 排版纪律达标（分点、单点一事实+锚点、无散文段） | | |
@@ -46,7 +46,7 @@
 | 风险对照契约陷阱表逐行核对，行数一致（DESIGN§8） | | |
 | 限制清单编号与TODO齐备，限制均为待解决问题而非终态语义（DESIGN§9） | | |
 | 待裁决项形态合规：背景自含＋对比表＋建议＋一句依据（DESIGN§10） | | |
-| 测试策略成立（单测矩阵含restore/rescale——新状态布局必含，纯复用可引既有套件作证据；e2e有基线） | | |
+| 测试策略成立（新状态布局必含真实task restore、多流与disjoint/overlap覆盖；完整rescale未交付不得冒充已验收；纯复用可引既有套件；e2e有基线） | | |
 
 ## C. 代码评审（代码评审时填写）
 
@@ -61,8 +61,8 @@
 | 审计项 | 判定 | 依据 |
 |---|---|---|
 | transformation保持非keyed | | |
-| typed API（无旧平面调用） | | |
-| 生命周期纪律（接线时机/close逆序/批边界advance/fail loud） | | |
+| StateBackend公共创建入口＋KeyedStateBackend typed API（无Heap物理访问或legacy平面调用） | | |
+| 生命周期纪律（Descriptor接线与函数寿命/Key view边界/close与析构幂等/批边界commit+reclaim/restore阶段/fail loud） | | |
 
 ### C3. 单测覆盖（必查，缺失=必改级）
 

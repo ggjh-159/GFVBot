@@ -42,13 +42,13 @@ Verify each translation-chain stage and grade it honestly (complete / half-done 
 
 ### Step 3 — reuse dispositions and formula positioning
 
-- Reuse disposition enumeration: operator shell / KeySelector / state handles / serializers, each with a disposition and notes — lands in §2.
+- Reuse disposition enumeration: operator shell / KeySelector / LogicalKey / typed state handles / serializers, each with a disposition and notes — lands in §2.
 - Formula positioning: new operator = the `GroupAggregator` skeleton + the delta, one sentence on where the delta concentrates — lands in §1.
-- Contract-matching placement: state handle selection, the initializeStateBackend five steps, and the addInput seven steps mapped item by item onto this operator — lands in §3.
+- Contract-matching placement: typed state handle selection, the initializeStateBackend five steps, and the addInput/advance seven steps mapped item by item onto this operator — lands in §3.
 
 ### Step 4 — execution flow and the alignment list
 
-- Seven-step pattern placement: input → probe → state resolution → business logic → changelog → output, item by item with anchors — lands in §5.
+- Seven-step pattern placement: addInput stash -> advance -> probe -> state resolution -> accumulate/retract -> changelog -> output -> commit/reclaim, item by item with anchors — lands in §5.
 - Alignment list: the step-1 behavior points checked one by one (Flink behavior + this design's handling + alignment grade); the grades are exact (same formula, same mechanism) / equivalent (different mechanism, same semantics, with an equivalence argument) / consistent (same as an existing trimming precedent) / phased (mechanism in the design, implementation deferred to a later stage) / trimmed (must carry a ruling basis).
 - Non-default paths get their own entries with a complete mechanism — lands in §5/§6.
 

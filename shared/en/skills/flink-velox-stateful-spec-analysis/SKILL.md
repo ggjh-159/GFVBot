@@ -58,7 +58,7 @@ Required: a task description (target operator name + expected semantics). Option
 
 ### Step 2 — verify infrastructure, set tier B
 
-- Inventory the facilities in the four zones of the stack boundary: state handles (`state/HeapKeyedStateBackend.h`), the operator shell and exemplar (`StatefulOperator.h`, `agg/GroupAggregator`), plan nodes and serde (`StatefulPlanNode.h`), Java mirrors and gluten wiring (velox4j's `plan/`, the gluten-flink planner).
+- Inventory the facilities in the four zones of the stack boundary: the key and typed state surface (`state/LogicalKey.h`, `state/KeyedStateBackend.h`, `state/State.h`, `state/TypedState.h`), the operator shell and exemplar (`StatefulOperator.h`, `agg/GroupAggregator`), plan nodes and serde (`StateKeySpec.h`, `StatefulPlanNode.h`), Java mirrors and gluten wiring (velox4j's `plan/`, the gluten-flink planner).
 - One line per zone: facility — reuse / extend / change-framework — anchor; set tier B from these lines.
 
 ### Step 3 — look up the matrix, conclude
@@ -72,8 +72,8 @@ Required: a task description (target operator name + expected semantics). Option
 Feasibility material came out of steps 1-3; gather anchored facts for the remaining SPEC sections:
 
 - Goal and scope: the one-line goal compresses the task wish through the step-1 semantic points; in-scope takes the facility layers step 2 will touch; every out-of-scope exclusion carries a reason + evidence anchor (pointing to an A-tier gap or the constraint list) — no exclusion without grounds.
-- Interface spec: input/output types, value shape (RowContainer row / single value), serde registration-name candidates — anchors from existing operators of the same kind.
-- Behavior spec: where the five-step/seven-step lifecycle sketches onto this operator, default watermark cascading — anchors from the contract doc and the GroupAggregator exemplar.
+- Interface spec: input/output types, value shape (opaque accumulator row / optional single value / list / map), `StateKeySpec` and serde registration-name candidates — anchors from existing operators of the same kind.
+- Behavior spec: where the five `initializeStateBackend` steps and seven `addInput`/`advance` steps sketch onto this operator, default watermark cascading — anchors from the contract doc and the GroupAggregator exemplar.
 - Acceptance criteria and verification plan: existing suites usable as baselines (GroupAggregatorTest, nexmark queries, e2e dual-run comparison) — anchors from test files and the query library.
 - The task section (task-name/date/source) is dispatch metadata, transcribed verbatim by the architect; this skill produces nothing for it.
 

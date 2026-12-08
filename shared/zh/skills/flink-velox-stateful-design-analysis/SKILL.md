@@ -42,13 +42,13 @@ design阶段architect的机制级分析程序：以已批准的SPEC为合约，�
 
 ### 第3步——复用处置与公式定位
 
-- 复用处置枚举：算子壳/KeySelector/状态句柄/序列化器逐项给处置与说明——落§2。
+- 复用处置枚举：算子壳/KeySelector/LogicalKey/typed状态句柄/序列化器逐项给处置与说明——落§2。
 - 公式定位：新算子＝`GroupAggregator`骨架＋增量维度，一句话说清增量集中在哪——落§1。
-- 契约对照落位：状态句柄选型、initializeStateBackend五步、addInput七步逐项对应到本算子——落§3。
+- 契约对照落位：typed状态句柄选型、initializeStateBackend五步、addInput/advance七步逐项对应到本算子——落§3。
 
 ### 第4步——执行流与对齐清单
 
-- 七步范式落点：输入→probe→状态解析→业务→changelog→输出逐条带锚点——落§5。
+- 七步范式落点：addInput暂存→advance→probe→状态解析→accumulate/retract→changelog→输出→commit/reclaim逐条带锚点——落§5。
 - 对齐清单：第1步行为要点逐条对照（Flink行为＋本设计处理＋对齐度）；对齐度用词＝精确（同公式同机制）/等价（机制不同语义同，须给等价性论证）/一致（与既有裁剪口径同款）/分阶段（机制在设计内、实现留末阶段）/裁剪（必须带裁决依据）。
 - 非默认路径单列，机制完整——落§5/§6。
 
