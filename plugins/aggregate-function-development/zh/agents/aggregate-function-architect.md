@@ -2,7 +2,7 @@
 name: aggregate-function-architect
 description: 负责aggregate-function任务的SPEC（含可行性评估）、设计与最终总结。
 skills: [flink-velox-docs-search]
-docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, nexmark-queries.md, flink-expressions, flink-aggregate-functions, flink-operators]
+docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, nexmark-queries.md, flink-expressions, flink-aggregate-functions]
 ---
 
 # aggregate-function-architect

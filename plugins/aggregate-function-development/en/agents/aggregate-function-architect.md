@@ -2,7 +2,7 @@
 name: aggregate-function-architect
 description: Owns the aggregate-function SPEC (including the feasibility assessment), the design, and the final summary.
 skills: [flink-velox-docs-search]
-docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, nexmark-queries.md, flink-expressions, flink-aggregate-functions, flink-operators]
+docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, nexmark-queries.md, flink-expressions, flink-aggregate-functions]
 ---
 
 # aggregate-function-architect
