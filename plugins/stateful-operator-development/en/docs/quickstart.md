@@ -14,7 +14,7 @@ Contract first: the spec and design stages check `docs/gfvbot/shared/stateful-op
 
 ## Example task: streaming deduplication operator
 
-A typical task — deduplicate by key, emit only the first row (+I), drop later duplicates, and store the seen marker in `TypedValueState`:
+A typical task — deduplicate by key, emit only the first row (+I), drop later duplicates, and store the seen marker in `TypedValueState`. One task implements one operator variant: sibling variants (e.g. the three window kinds) get their own task and PR, one at a time:
 
 1. **SPEC**: fill the `spec.md` template; the feasibility assessment is the first section, checked item by item against the implementation-contract doc (TypedValueState handle; no second addressing dimension, use VoidNamespace; value returns optional)
 2. **Design**: fill `design.md` — current-state survey (three-stage grading of the translation chain + reuse dispositions), contract matching (LogicalKey and typed handles, five-step plus seven-step addInput/advance placement, non-keyed iron rule), impacted files across the three repos, unit-test matrix (appendOnly/kinds/changelog/real-task snapshot round-trip/multi-stream and key-group ranges), risks against the pitfall table, limitations and pending decisions

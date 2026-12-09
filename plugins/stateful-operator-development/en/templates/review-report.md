@@ -26,6 +26,7 @@
 | Audit item | Ruling | Basis |
 |---|---|---|
 | Specification complete (every template section present) | | |
+| Scope holds one operator variant; sibling variants are out of scope and marked as follow-up tasks | | |
 | Feasibility conclusion evidenced (checked item by item against the implementation-contract doc) | | |
 | Acceptance criteria verifiable | | |
 | Verification plan covers the acceptance criteria | | |
@@ -36,6 +37,8 @@
 |---|---|---|
 | Within SPEC scope; out-of-scope items written back to SPEC | | |
 | Contract matching complete (typed handle selection / five initializeStateBackend steps / seven addInput-advance steps / iron rules, DESIGN §3) | | |
+| State selection consistent with native Flink (handle type and keyed/operator attribute backed by Flink source evidence, DESIGN §3.1) | | |
+| Modification boundary respected: no framework-core files in the impacted-files table unless the SPEC explicitly authorizes them (DESIGN §4) | | |
 | Impacted layers complete (velox node/operator/tests, velox4j mirror, gluten override) | | |
 | Cites concrete paths/class names/commands, no generic description | | |
 | Typography discipline met (bullets, one fact per bullet + anchors, no prose) | | |
@@ -54,7 +57,9 @@
 
 | Audit item | Ruling | Basis |
 |---|---|---|
+| flink-velox-format skill check passed (one row per touched repo, log path cited; any violation is a fail) | | |
 | Diff entirely inside the SPEC and design impact lists (out of scope = required level) | | |
+| Diff touches no framework-core files (operator base classes / state backend and handle implementations / RowContainer / serde infrastructure / shared utilities) — touching one is required level unless the SPEC explicitly authorizes it | | |
 
 ### C2. Contract conformance
 
@@ -62,6 +67,7 @@
 |---|---|---|
 | transformation stays non-keyed | | |
 | StateBackend public creation entry plus KeyedStateBackend typed API (no Heap physical access or legacy-plane calls) | | |
+| State goes only through the designed keyed typed API; no operator state substituted (substitution = required level) | | |
 | Lifecycle discipline (descriptor wiring and function lifetime / key-view bounds / idempotent close and destruction / commit+reclaim / restore phases / fail loud) | | |
 
 ### C3. Unit-test coverage (mandatory; missing = required level)
@@ -82,6 +88,7 @@
 | Audit item | Ruling | Basis |
 |---|---|---|
 | Each SPEC acceptance criterion met per VERIFY.md | | |
+| The PR.md description says why (problem, approach rationale, alternatives weighed), not just what changed | | |
 | Coverage claims match what actually ran | | |
 | No regressions | | |
 | Residual risks listed and acceptable | | |

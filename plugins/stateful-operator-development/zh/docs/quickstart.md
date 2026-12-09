@@ -16,7 +16,7 @@ gfvbot env && gfvbot env-init                  # 环境扫描与补齐
 
 ## 示例任务：流式去重算子（Deduplication）
 
-一个典型任务——按key去重、仅首条输出（+I），后续重复丢弃，状态用`TypedValueState`存已见标记：
+一个典型任务——按key去重、仅首条输出（+I），后续重复丢弃，状态用`TypedValueState`存已见标记。一个任务只做一个算子变体：同族变体（如窗口的三种类型）各自独立任务与独立PR，先做一个再滚动下一个：
 
 1. **SPEC**：填`spec.md`模板，可行性评估第一节，对照实现契约文档逐项核对（TypedValueState句柄、无第二维分区语义用VoidNamespace、value返回optional）
 2. **设计**：填`design.md`——现状调研（翻译链三段分级＋复用处置）、契约对照（LogicalKey与typed句柄、五步及addInput/advance七步落位、非keyed铁律）、受影响三仓文件、单测矩阵（appendOnly/kinds/changelog/真实task snapshot往返/多流与key-group范围）、风险对照陷阱表、限制清单与待裁决项

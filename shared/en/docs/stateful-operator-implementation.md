@@ -55,7 +55,9 @@ Key columns currently support fixed-width scalars and varchar/varbinary; complex
 
 ## Choosing a state handle
 
-New operators use the typed factories on `KeyedStateBackend`; every handle below takes `LogicalKey` directly and has no K template parameter:
+New operators use the typed factories on `KeyedStateBackend`; every handle below takes `LogicalKey` directly and has no K template parameter.
+
+The selection baseline is the native Flink operator's state design: an operator that uses keyed state in Flink must use the `KeyedStateBackend` typed API through the `StateBackend` public creation entry here, without binding directly to the Heap physical implementation. Operator state is used only where Flink itself uses operator state — never substituted for keyed state for implementation convenience. A deviation requires Flink source evidence and a user ruling. The authoritative reference for the two state kinds is the Flink documentation: https://nightlies.apache.org/flink/flink-docs-stable/docs/dev/datastream/fault-tolerance/state/ .
 
 | Handle | Descriptor | Operator-side value shape and semantics | Fits |
 |---|---|---|---|

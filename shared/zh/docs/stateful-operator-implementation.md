@@ -55,7 +55,9 @@ Key列当前支持定宽标量与varchar/varbinary；复杂类型需先归约为
 
 ## 状态句柄选型
 
-新算子使用`KeyedStateBackend`上的typed工厂；下列句柄都直接接收`LogicalKey`，不再带K模板：
+新算子使用`KeyedStateBackend`上的typed工厂；下列句柄都直接接收`LogicalKey`，不再带K模板。
+
+选型基准是Flink原生算子的状态设计：Flink用keyed state的算子这里必须经`StateBackend`公共创建入口使用`KeyedStateBackend` typed API，不直接绑定Heap物理实现；operator state只用于Flink原生就用operator state的场景，不得以实现简便为由用operator state替代keyed state——偏离须有Flink源码依据并经用户裁决。两类state的区别以Flink官方文档为准：https://nightlies.apache.org/flink/flink-docs-stable/docs/dev/datastream/fault-tolerance/state/ 。
 
 | 句柄 | descriptor | 算子侧值形态与语义 | 适用 |
 |---|---|---|---|
