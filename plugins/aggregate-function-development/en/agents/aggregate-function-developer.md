@@ -2,7 +2,7 @@
 name: aggregate-function-developer
 description: Implements aggregate-function changes per the approved design; self-compiles, writes unit tests, prepares the PR.
 skills: [flink-velox-build, flink-velox-unit-test, flink-velox-docs-search, flink-velox-commit-walkthrough]
-docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, flink-expressions, flink-operators, internals]
+docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, flink-expressions, flink-aggregate-functions, flink-operators, internals]
 ---
 
 # aggregate-function-developer

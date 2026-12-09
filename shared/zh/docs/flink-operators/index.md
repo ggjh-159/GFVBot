@@ -28,6 +28,8 @@
 | [StreamExecLocalWindowAggregate](aggregate/stream-exec-local-window-aggregate.md) | local 窗口预聚合 | P1 变体；需实际计划或配置证据 |
 | [StreamExecGlobalWindowAggregate](aggregate/stream-exec-global-window-aggregate.md) | global 窗口结果合并 | 与 Local 页成对阅读；q12 不是该优化案例 |
 
+COUNT、SUM、AVG、MIN、MAX 及 DISTINCT/FILTER 的函数级参数和实现见[Flink 聚合函数参考](../flink-aggregate-functions/index.md)。
+
 用户 SQL 中的两层聚合与优化器 local/global 改写不是同一概念。TUMBLE/HOP/SESSION 是窗口形状；只有类不同才分别建页。
 
 ## Join

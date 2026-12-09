@@ -28,6 +28,8 @@ This directory is organized by **Flink physical ExecNode**: one `StreamExec` cla
 | [StreamExecLocalWindowAggregate](aggregate/stream-exec-local-window-aggregate.md) | Local window pre-aggregation | P1 variant; requires plan or configuration evidence |
 | [StreamExecGlobalWindowAggregate](aggregate/stream-exec-global-window-aggregate.md) | Global window-result merging | Read with the Local page; q12 is not this optimization case |
 
+For function-level parameters and implementations of COUNT, SUM, AVG, MIN, MAX, and DISTINCT/FILTER, see the [Flink aggregate function reference](../flink-aggregate-functions/index.md).
+
 Two user-written aggregation levels are not the same as optimizer local/global rewriting. TUMBLE/HOP/SESSION are window shapes; a separate page is justified by a distinct physical class, not by the shape alone.
 
 ## Join

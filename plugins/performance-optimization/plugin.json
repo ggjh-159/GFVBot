@@ -34,6 +34,7 @@
       "verification.md",
       "architecture.md",
       "flink-operators",
+      "flink-aggregate-functions",
       "internals"
     ],
     "templates": [

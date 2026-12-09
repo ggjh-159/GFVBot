@@ -54,3 +54,5 @@ Nexmark用三个事件类型模拟拍卖网站——`person`、`auction`、`bid`
 | q6 | 每auction最高价bid后按seller取10行滑动`AVG` | 排名输入上的滑动行窗口 | 不可运行——nexmark源码标注不支持 |
 
 场景选查一行一条：表达式工作从q1/q2起步，加q10/q21/q22，UDF接入再上q14；聚合工作从q17起步，拓宽到q15/q16/q4；算子工作取q3/q5/q8/q13/q18/q19；性能工作用q0当吞吐基线，改动涉及哪些查询就重放哪些。
+
+算子与函数参数的分层说明见[Flink 算子参考](flink-operators/index.md)和[Flink 聚合函数参考](flink-aggregate-functions/index.md)。

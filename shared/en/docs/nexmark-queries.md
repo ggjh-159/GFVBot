@@ -54,3 +54,5 @@ The queries group by what they verify: pick the group that matches the change, s
 | q6 | best bid per auction, then 10-row sliding `AVG` per seller | sliding rows window over ranked input | not runnable — marked unsupported in the nexmark source |
 
 Scenario picks in one line each: expression work starts at q1/q2 and adds q10/q21/q22, plus q14 for UDF integration; aggregation work starts at q17 and broadens to q15/q16/q4; stateful-operator work takes q3/q5/q8/q13/q18/q19; performance work uses q0 as the throughput baseline and replays the queries its change touches.
+
+For layered operator and function parameters, see the [Flink operator reference](flink-operators/index.md) and [Flink aggregate function reference](flink-aggregate-functions/index.md).

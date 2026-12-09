@@ -33,6 +33,7 @@
       "verification.md",
       "architecture.md",
       "flink-expressions",
+      "flink-aggregate-functions",
       "flink-operators",
       "internals",
       "stateful-operator-implementation.md"
