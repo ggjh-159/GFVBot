@@ -8,7 +8,7 @@ Source-level deep dives into the GFV stack, one stage of the [architecture overv
 | [Expression mapping](expression-mapping.md) | 2 | How a RexNode expression becomes a Velox TypedExpr, and what a new function needs on each side |
 | [Plan serialization](plan-serde.md) | 3-4 | How the plan crosses JNI as JSON and becomes C++ objects and an operator chain |
 | [Runtime execution](runtime-execution.md) | 5-6 | The per-record data loop: chain slicing, Arrow bridging, the drive loop, watermarks, checkpoints, shutdown |
-| [Stateful operators](stateful-operator.md) | 4-5 | The StatefulOperator framework: event model, composition shell, state and timer APIs, checkpoint/RocksDB pass-through |
+| [Stateful operators](stateful-operator.md) | 4-5 | The StatefulOperator framework: event model, composition shell, typed/legacy state and timer APIs, checkpoints for operator-owned backends |
 | [Unit testing](unit-testing.md) | — | How tests are written and run in velox, velox4j, and gluten-flink |
 
 Conventions across the series:

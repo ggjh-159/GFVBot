@@ -30,7 +30,7 @@ stages:
 
 任务粒度（铁律）：一个任务只实现一个算子变体——同族多种变体（如窗口的三种类型）拆成独立任务、独立PR，先做一个再滚动下一个；SPEC把同族其他变体列入范围外并标注为后续任务，不让单次改动膨胀成框架级大PR。
 
-状态选型基准（铁律）：以Flink原生算子的状态设计为准——Flink原生用keyed state的算子，这里必须用keyed state（`HeapKeyedStateBackend` typed API＋对应句柄）；operator state只用于Flink原生就用operator state的场景。两类state的区别以Flink官方文档为基准出处：https://nightlies.apache.org/flink/flink-docs-stable/docs/dev/datastream/fault-tolerance/state/ 。偏离必须在设计契约对照节给Flink源码依据并作为待裁决项经用户门禁1裁决，不得以实现简便为由用operator state替代keyed state。
+状态选型基准（铁律）：以Flink原生算子的状态设计为准——Flink原生用keyed state的算子，这里必须经`StateBackend`公共创建入口使用`KeyedStateBackend` typed API＋对应typed句柄，不直接绑定Heap物理实现；operator state只用于Flink原生就用operator state的场景。两类state的区别以Flink官方文档为基准出处：https://nightlies.apache.org/flink/flink-docs-stable/docs/dev/datastream/fault-tolerance/state/ 。偏离必须在设计契约对照节给Flink源码依据并作为待裁决项经用户门禁1裁决，不得以实现简便为由用operator state替代keyed state。
 
 ## Agent
 
@@ -78,7 +78,7 @@ architect把任务描述转成规格合约，由插件模板`templates/spec.md`�
 
 ### Design
 
-architect在已批准的SPEC内按`templates/design.md`产出设计：任务与输入（公式定位）、现状调研（翻译链三段诚实分级＋复用处置枚举）、契约对照（状态句柄选型、生命周期范式落位、非keyed铁律）、受影响模块与文件（velox/velox4j/gluten三仓）、执行与数据流（含对齐清单）、checkpoint语义、测试策略、风险对照陷阱表、限制清单、待裁决项。设计引用具体路径、类名、命令；套在任何项目上都成立的泛泛描述不可接受。有状态算子的设计以`docs/gfvbot/shared/stateful-operator-implementation.md`为主技术参考——生命周期钩子、initializeStateBackend五步、addInput七步范式与陷阱清单逐项对照。状态选型照Flink原生（铁律）：先定位Flink对应算子的实现类与其状态声明（句柄类型与keyed/operator属性，带源码路径），写进契约对照的状态句柄选型表与对齐清单；Flink用keyed state的算子这里就用keyed state，偏离进待裁决项。受影响文件表只列修改边界允许的文件（范围节铁律）；框架能力不够时写进待裁决项而非安排框架改动。设计素材经flink-velox-stateful-design-analysis技能产出：机制级语义深化、Flink原生状态设计调研、现状三段诚实分级、复用处置枚举、对齐清单、限制清单与待裁决项；每条结论一句依据，待裁决项经用户门禁1逐条裁决后原地回填。
+architect在已批准的SPEC内按`templates/design.md`产出设计：任务与输入（公式定位）、现状调研（翻译链三段诚实分级＋复用处置枚举）、契约对照（typed状态句柄选型、生命周期范式落位、非keyed铁律）、受影响模块与文件（velox/velox4j/gluten三仓）、执行与数据流（含对齐清单）、checkpoint语义、测试策略、风险对照陷阱表、限制清单、待裁决项。设计引用具体路径、类名、命令；套在任何项目上都成立的泛泛描述不可接受。有状态算子的设计以`docs/gfvbot/shared/stateful-operator-implementation.md`为主技术参考——生命周期钩子、initializeStateBackend五步、addInput/advance七步范式与陷阱清单逐项对照。状态选型照Flink原生（铁律）：先定位Flink对应算子的实现类与其状态声明（句柄类型与keyed/operator属性，带源码路径），写进契约对照的状态句柄选型表与对齐清单；Flink用keyed state的算子这里就经StateBackend公共创建入口使用KeyedStateBackend typed API，偏离进待裁决项。受影响文件表只列修改边界允许的文件（范围节铁律）；框架能力不够时写进待裁决项而非安排框架改动。设计素材经flink-velox-stateful-design-analysis技能产出：机制级语义深化、Flink原生状态设计调研、现状三段诚实分级、复用处置枚举、对齐清单、限制清单与待裁决项；每条结论一句依据，待裁决项经用户门禁1逐条裁决后原地回填。
 
 门禁：reviewer签署DESIGN_REVIEW.md，裁决`pass`/`fail`二值；评审含契约对照完整性（状态选型与Flink原生一致、句柄类型与keyed/operator属性有Flink源码依据）、修改边界合规（受影响文件表无框架核心文件，除非SPEC显式授权）与排版纪律（按产物契约量化标准逐节抽验）。`fail`退回设计修订，修改意见逐条给出；修订原地刷新DESIGN.md并重审。通过后停在用户门禁1。
 

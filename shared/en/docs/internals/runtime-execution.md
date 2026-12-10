@@ -76,7 +76,7 @@ Downstream watermarks: `processWatermark` -> `task.notifyWatermark` (window trig
 
 ## Stage 7: checkpoint
 
-On barrier alignment Flink calls `snapshotState` -> synchronous `task.snapshotState` (JNI) -> the C++ chain snapshots into the Flink state store ([stateful operators](stateful-operator.md) for what exactly is snapshotted, and the RocksDB pass-through that skips serialization). Restore: `initializeState` runs before `open()` on restart — it lazily creates the session if the task handle does not exist yet. `notifyCheckpointComplete`/`Aborted` forward for commit-style sinks. Non-RocksDB backends restore native state from the store; RocksDB re-attaches to the live instance.
+On barrier alignment Flink calls `snapshotState` -> synchronous `task.snapshotState` (JNI) -> the C++ walk collects records from the wrapped operator, the optional legacy handler, the operator-owned keyed backend, and targets, then returns them to the Flink state store; typed keyed streams carry a `VSKR` envelope and planNodeId (see [stateful operators](stateful-operator.md) for the format). On restore, `initializeState` runs before `open()` and lazily creates the session if needed; the native side registers states, runs `beginRestore -> per-stream restore -> completeRestore`, and only then enters running. `notifyCheckpointComplete`/`Aborted` forward for commit-style sinks. The typed keyed path currently has only the Heap snapshot implementation; ROCKSDB fails loud, and neither its old stub nor its extension interface is an available RocksDB pass-through.
 
 ## Stage 8: close, in reverse dependency order
 
@@ -84,7 +84,7 @@ On barrier alignment Flink calls `snapshotState` -> synchronous `task.snapshotSt
 
 ## Adding a new runtime operator
 
-Usually inheritance is enough: extend `GlutenOneInputOperator` (or `GlutenTwoInputOperator`), pass the planner-built plan tree, declare `RowData.class` or `StatefulRecord.class` per the desired pass-through — the JobGraph generator's clone decides the actual wiring. Subclass for special lifecycles only (e.g. WindowAggOperator reflecting RocksDB handles at initializeState; file sinks managing their own commits). When overriding data-path methods keep the three-part shape: convert to Arrow -> put -> `processElementInternal`. New input/output types extend the respective bridge factory; operators outside the source/one-input/two-input shapes add a branch in `OffloadedJobGraphGenerator`.
+Usually inheritance is enough: extend `GlutenOneInputOperator` (or `GlutenTwoInputOperator`), pass the planner-built plan tree, declare `RowData.class` or `StatefulRecord.class` per the desired pass-through — the JobGraph generator's clone decides the actual wiring. Subclass only for special lifecycles such as file sinks managing their own commits; the keyed backend type arrives through task parameters, and the C++ operator creates it through the StateBackend public creation entry in `initializeStateBackend`, so a typed operator needs no Java subclass reflecting RocksDB handles. When overriding data-path methods keep the three-part shape: convert to Arrow -> put -> `processElementInternal`. New input/output types extend the respective bridge factory; operators outside the source/one-input/two-input shapes add a branch in `OffloadedJobGraphGenerator`.
 
 ## Pitfalls
 

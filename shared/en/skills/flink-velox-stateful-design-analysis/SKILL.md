@@ -20,7 +20,7 @@ Required: `tasks/<task-name>/architect/SPEC.md` (SPEC review passed). Optional: 
 - Reuse disposition enumeration: a disposition for every facility (reuse directly / reuse with modification / build new / not adopted); facilities not adopted are written down too, with reasons, so later readers do not re-survey them.
 - Non-default paths carry a complete mechanism: EMIT and other non-default configuration paths get their full mechanism (metadata source, emit decision, state attachments) — never just "not supported yet".
 - Mechanism choices that deviate from Flink's structure (swapping storage / channel / indexing) are escalated to pending decisions, never made silently.
-- State selection follows native Flink: an operator that uses keyed state in Flink uses keyed state here (`HeapKeyedStateBackend` typed API plus the matching handle); operator state only where Flink itself uses operator state — substitution for implementation convenience is not accepted, and a deviation is escalated to a pending decision with Flink source evidence.
+- State selection follows native Flink: an operator that uses keyed state in Flink uses the `KeyedStateBackend` typed API and matching typed handle through the `StateBackend` public creation entry here, without binding directly to the Heap physical implementation; operator state only where Flink itself uses operator state — substitution for implementation convenience is not accepted, and a deviation is escalated to a pending decision with Flink source evidence.
 - Modification boundary: impacted files and reuse dispositions land only on files the workflow's Scope section allows (plan translation, the new node class with serde registration, the planner dispatch branch, operator implementation files, unit tests, velox4j mirror classes, gluten shadow override); framework core (operator base classes, state backend and handle implementations, RowContainer, serde infrastructure, shared utilities) is read-only, and a capability gap is written as a pending decision, never as a framework change.
 
 ## Procedure
@@ -45,13 +45,13 @@ Verify each translation-chain stage and grade it honestly (complete / half-done 
 
 ### Step 3 — reuse dispositions and formula positioning
 
-- Reuse disposition enumeration: operator shell / KeySelector / state handles / serializers, each with a disposition and notes — lands in §2.
+- Reuse disposition enumeration: operator shell / KeySelector / LogicalKey / typed state handles / serializers, each with a disposition and notes — lands in §2.
 - Formula positioning: new operator = the `GroupAggregator` skeleton + the delta, one sentence on where the delta concentrates — lands in §1.
-- Contract-matching placement: state handle selection (baseline: the step-1 native state design — keyed in Flink means keyed here), the initializeStateBackend five steps, and the addInput seven steps mapped item by item onto this operator — lands in §3.
+- Contract-matching placement: typed state handle selection (baseline: the step-1 native state design — keyed in Flink means using the KeyedStateBackend typed API through the StateBackend public creation entry here), the initializeStateBackend five steps, and the addInput/advance seven steps mapped item by item onto this operator — lands in §3.
 
 ### Step 4 — execution flow and the alignment list
 
-- Seven-step pattern placement: input → probe → state resolution → business logic → changelog → output, item by item with anchors — lands in §5.
+- Seven-step pattern placement: addInput stash -> advance -> probe -> state resolution -> accumulate/retract -> changelog -> output -> commit/reclaim, item by item with anchors — lands in §5.
 - Alignment list: the step-1 behavior points checked one by one (Flink behavior + this design's handling + alignment grade); the grades are exact (same formula, same mechanism) / equivalent (different mechanism, same semantics, with an equivalence argument) / consistent (same as an existing trimming precedent) / phased (mechanism in the design, implementation deferred to a later stage) / trimmed (must carry a ruling basis).
 - Non-default paths get their own entries with a complete mechanism — lands in §5/§6.
 

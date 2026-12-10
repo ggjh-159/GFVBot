@@ -36,7 +36,7 @@
 | Audit item | Ruling | Basis |
 |---|---|---|
 | Within SPEC scope; out-of-scope items written back to SPEC | | |
-| Contract matching complete (handle selection / five-and-seven-step lifecycle / iron rules, DESIGN §3) | | |
+| Contract matching complete (typed handle selection / five initializeStateBackend steps / seven addInput-advance steps / iron rules, DESIGN §3) | | |
 | State selection consistent with native Flink (handle type and keyed/operator attribute backed by Flink source evidence, DESIGN §3.1) | | |
 | Modification boundary respected: no framework-core files in the impacted-files table unless the SPEC explicitly authorizes them (DESIGN §4) | | |
 | Impacted layers complete (velox node/operator/tests, velox4j mirror, gluten override) | | |
@@ -49,7 +49,7 @@
 | Risks checked against the contract pitfall table row by row, matching row count (DESIGN §8) | | |
 | Limitations numbered with TODOs; every limitation is an open problem, not final semantics (DESIGN §9) | | |
 | Pending decisions well-formed: self-contained background + comparison table + recommendation + a one-line basis (DESIGN §10) | | |
-| Test strategy holds (unit matrix includes restore/rescale — mandatory for new state layouts, existing suites may serve as evidence for pure reuse; e2e has a baseline) | | |
+| Test strategy holds (new state layouts require real-task restore plus multi-stream and disjoint/overlap coverage; undelivered complete rescale must not be claimed as accepted; pure reuse may cite existing suites; e2e has a baseline) | | |
 
 ## C. Code review (fill in for the code review)
 
@@ -66,9 +66,9 @@
 | Audit item | Ruling | Basis |
 |---|---|---|
 | transformation stays non-keyed | | |
-| typed API (no legacy-plane calls) | | |
+| StateBackend public creation entry plus KeyedStateBackend typed API (no Heap physical access or legacy-plane calls) | | |
 | State goes only through the designed keyed typed API; no operator state substituted (substitution = required level) | | |
-| Lifecycle discipline (wiring timing / close order / advance at batch boundaries / fail loud) | | |
+| Lifecycle discipline (descriptor wiring and function lifetime / key-view bounds / idempotent close and destruction / commit+reclaim / restore phases / fail loud) | | |
 
 ### C3. Unit-test coverage (mandatory; missing = required level)
 
