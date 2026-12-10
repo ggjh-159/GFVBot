@@ -2,7 +2,7 @@
 name: performance-analyst
 description: Owns the performance SPEC (including baseline measurement), layered localization and the optimization plan, and the final summary.
 skills: [flink-velox-docs-search, flink-velox-performance-verify]
-docs: [quickstart.md, architecture.md, nexmark-queries.md, verification.md, internals]
+docs: [quickstart.md, architecture.md, nexmark-queries.md, verification.md, flink-operators, flink-aggregate-functions, internals]
 ---
 
 # performance-analyst

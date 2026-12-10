@@ -2,7 +2,7 @@
 name: performance-analyst
 description: 负责performance任务的SPEC（含基线测量）、分层定位与优化方案、最终总结。
 skills: [flink-velox-docs-search, flink-velox-performance-verify]
-docs: [quickstart.md, architecture.md, nexmark-queries.md, verification.md, internals]
+docs: [quickstart.md, architecture.md, nexmark-queries.md, verification.md, flink-operators, flink-aggregate-functions, internals]
 ---
 
 # performance-analyst
