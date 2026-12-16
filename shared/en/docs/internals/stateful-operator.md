@@ -17,7 +17,6 @@ Three design decisions carry everything:
 |   |                (FilterProject / TableScan / HashProbe ...) |    |
 |   | targets_       downstream shells                           |    |
 |   | keyedBackend_  optional operator-owned KeyedStateBackend   |    |
-|   | stateHandler_  optional legacy state + timer handle        |    |
 |   +-------------------------------------------------------------+    |
 |                                                                     |
 |  advance: chain head advanceWithFuture                              |
@@ -32,7 +31,7 @@ Three design decisions carry everything:
   (multi-input merges to the minimum before emitting); timers fire
   Triggerable#onEventTime/onProcessingTime (processing-time callbacks
   go back through the Java mailbox); snapshotState/restoreState walk
-  the wrapped operator, optional legacy handler, owned backend, targets.
+  the wrapped operator, owned backend, and targets.
 ```
 
 | Stage | Entry point | Question answered |
@@ -41,7 +40,7 @@ Three design decisions carry everything:
 | 2 The task | `StatefulTask::create` / `#init` / `#initStateBackend` | how the pull-based task is built and the backend injected |
 | 3 The shell | `StatefulOperator` (`StatefulOperator.h/.cpp`) | how native operators are wrapped and the chain cascades |
 | 4 Planning | `StatefulPlanner::plan` / `#transformStatefulOperators` | where a new operator plugs into assembly |
-| 5 State and timers | `KeyedStateBackend` typed API; `StreamOperatorStateHandler` legacy API | which state surface new and old operators use |
+| 5 State and timers | `KeyedStateBackend` typed API and its fixed-type legacy factories | which state surface new and old operators use |
 | 6 Checkpoint | `StatefulOperator#snapshotState` / `#restoreState` | how an operator-owned backend joins task checkpoints |
 | 7 Exemplar | `GroupAggregator` (`agg/GroupAggregator.h/.cpp`) | how a typed keyed operator processes one batch |
 
@@ -55,7 +54,7 @@ Three design decisions carry everything:
 
 ## Stage 3: the shell and the cascade
 
-`StatefulOperator` holds the embedded native operator, downstream targets, an optional operator-owned `keyedBackend_`, and the legacy `stateHandler_`. The base-class virtuals form the streaming lifecycle API — `initialize`, `initializeStateBackend`, `initializeState`, `isFinished`, `addInput`, `advance`, `advanceWithFuture`, `close`, `finish`, `processWatermark`, `processWatermarkStatus`, and `checkWatermarkStatus` — and the default implementations delegate to the embedded operator and recurse into targets, so a purely stateless transform plugs in with zero code.
+`StatefulOperator` holds the embedded native operator, downstream targets, and an optional operator-owned `keyedBackend_`. The base-class virtuals form the streaming lifecycle API — `initialize`, `initializeStateBackend`, `initializeState`, `isFinished`, `addInput`, `advance`, `advanceWithFuture`, `close`, `finish`, `processWatermark`, `processWatermarkStatus`, and `checkWatermarkStatus` — and the default implementations delegate to the embedded operator and recurse into targets, so a purely stateless transform plugs in with zero code.
 
 The load-bearing method is `pushOutput`: a non-tail operator's output goes directly to `targets_[i]->addInput` + `advance` (recursion); the tail hands elements to the task's pendings_. One advance rolls data to the tail or parks it inside an operator (a window accumulating) — no queues in between. `finish` drains: noMoreInput, then loop getOutput until dry — window operators flush their last outputs here. Multi-input watermark handling merges per-input watermarks (combined minimum) and emits status transitions on idle changes, mirroring Flink's combined watermark semantics.
 
@@ -65,26 +64,26 @@ The load-bearing method is `pushOutput`: a non-tail operator's output goes direc
 
 ## Stage 5: state and timers
 
-New keyed operators use the non-template `KeyedStateBackend` typed API, name no Heap physical type directly, and do not use `StreamOperatorStateHandler`:
+New keyed operators use the non-template `KeyedStateBackend` typed API, name no Heap physical type directly, and do not use the fixed-type legacy factories:
 
 | API | Shape | Typical use |
 |---|---|---|
 | `StateBackend::createKeyedStateBackend` | `StateKeySpec` plus task parameters -> `unique_ptr<KeyedStateBackend>` | create the backend and check global-key placement centrally |
-| `KeySelector::probe` | input columns -> `LogicalKey`, distinctKeys/distinctOf | batch key resolution without creating state entries |
+| `KeySelector::probe` | input columns -> `StateKeyHandle`, distinctKeys/distinctOf | batch key resolution without creating state entries |
 | `getOrCreateAggregatingState<N>` | descriptor -> `TypedAggregatingState<N>` | aggregate accumulator rows |
 | `getOrCreateValue/List/MapState<N,...>` | descriptor -> the corresponding TypedState | single values, sequences, and map sub-indexes |
 | `commit()` / `reclaim()` | called in order at each batch boundary | commit changes and release resources no entry references |
-| `createTimerService(triggerable)` | returns `InternalTimerService` | event-time and processing-time timers |
+| `createTimerService(triggerable)` | fixed-type legacy entry -> `InternalTimerService` | legacy timers; fails loud until migrated |
 
-The typed path has no `setCurrentKey` discipline: every state call receives a `LogicalKey` and Namespace explicitly. Key columns are read only through `extractKeyColumn`; an unstable view retained across batches must be materialized as an `OwnedLogicalKey`.
+The typed path has no current-key discipline: every state call receives a `StateKeyHandle` and Namespace explicitly. The handle owns nothing. A byte-backed view is guaranteed only until that client's next probe; Heap StateMap entries pin their rows through HeapStateKeySpace refcounts within the owning backend's lifetime while the entry contract holds. Operators read values through `extractKeyColumn`; data retained across batches or scopes is serialized key bytes or extracted key columns, never a handle.
 
-The legacy path remains one `StreamOperatorStateHandler` per operator, deliberately mirrors Flink's same-named class, uses legacy interfaces such as `ValueState<K,N,V>`, and requires `setCurrentKey` before access. It serves only unmigrated legacy operators such as window/rank/join and must not be conflated with typed optional semantics.
+Legacy `ValueState<K,N,V>`/`ListState`/`MapState` interfaces and the unmigrated window/join/rank operators remain, but their fixed-type backend entries fail loud until migrated. Any current-key setup stays inside those legacy implementations; it is not part of the typed API, whose optional and nullable-pointer semantics must not be mixed with legacy behavior.
 
 `InternalTimerService` offers `registerEventTimeTimer` / `registerProcessingTimeTimer` / `delete...` / `advanceWatermark` — event-time timers fire on watermark advance; processing-time callbacks route back through Java's mailbox ([runtime execution](runtime-execution.md)).
 
 ## Stage 6: checkpoint
 
-`StatefulOperator#snapshotState` recursively handles four sources: the wrapped operator snapshot, the legacy handler/Snapshotable branch when present, the operator-owned keyed backend, and targets. A typed backend emits its keyed stream through `snapshot(CheckpointSink&)`; the walk wraps it in an envelope carrying `VSKR` magic/version, planNodeId, and payload length before returning it to Java. Snapshot automatically runs `commit()/reclaim()` first.
+`StatefulOperator#snapshotState` recursively handles three sources: the wrapped operator snapshot, the operator-owned keyed backend, and targets. A typed backend emits its keyed stream through `snapshot(CheckpointSink&)`; the walk wraps it in an envelope carrying `VSKR` magic/version, planNodeId, and payload length before returning it to Java. Snapshot automatically runs `commit()/reclaim()` first.
 
 Restore runs construct -> `initializeStateBackend` to register states -> `beginRestore` -> direct `restore(CheckpointSource&)` for each matching record -> `completeRestore` -> running. The walk pairs begin/complete once for all matching streams; `restoreBytes` is only a standalone single-stream convenience. The backend validates the complete schema table before writing entries, skips non-overlapping key-group streams after validation, and restores only its assigned range from overlapping streams.
 
@@ -97,10 +96,10 @@ Current synchronous Heap snapshots use StateMap COW and RAII resource guards. Ro
 1. `initialize` creates aggregate functions and checks plan capabilities; a retracting plan probes `RetractableAggregate` here.
 2. `initializeStateBackend` builds through the StateBackend public creation entry, binds a non-template KeySelector, and registers `TypedAggregatingState<VoidNamespace>` through its descriptor.
 3. `addInput` only stashes the record; `advance` performs probe, `rows(...,created)`, before-images, accumulate/retract, after-images, changelog, and output.
-4. After removing retired keys it calls `commit()/reclaim()` in order; key columns return through `extractKeyColumn`, and the operator touches neither KeyTable nor the value RowContainer.
+4. After removing retired keys it calls `commit()/reclaim()` in order; key columns return through `extractKeyColumn`, and the operator touches neither HeapStateKeySpace nor the value RowContainer.
 5. `close` and destruction share an idempotent release path ordered State, selector, backend close/reset, while Aggregate callback targets are still alive.
 
-`WindowAggregator` remains a historical reference for legacy state and timers, but a new keyed operator must not copy its `setCurrentKey`, legacy state acquisition, or old backend-construction pattern.
+`WindowAggregator` remains a historical reference for legacy state and timers, but a new keyed operator must not copy its fixed-type state acquisition or old backend-construction pattern; current-key handling in other legacy operators is likewise outside the typed API.
 
 ## Adding a new stateful operator
 
@@ -117,8 +116,8 @@ Must-implement API summary: the node's serialize/create/registerSerDe trio; the 
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Legacy state access misbehaves | no `setCurrentKey` before legacy access | set the current key only on the legacy path; typed calls pass LogicalKey explicitly |
-| A new operator accidentally depends on Heap | direct Heap construction, KeyTable/RowContainer access, or manual accumulator wiring | use the StateBackend public creation entry and typed API; read keys through extractKeyColumn |
+| Legacy and typed state semantics are mixed | fixed-type legacy calls or current-key setup leak into a typed operator | typed calls pass `StateKeyHandle` explicitly and retain only serialized key bytes or extracted columns beyond a scoped view |
+| A new operator accidentally depends on Heap | direct Heap construction, HeapStateKeySpace/RowContainer access, or manual accumulator wiring | use the StateBackend public creation entry and typed API; read keys through extractKeyColumn |
 | Downstream never initializes | an overridden `initializeState`/`initializeStateBackend` forgot recursion | recurse into targets like the default does |
 | Output never reaches Java | produced outside `pushOutput` | everything exits through pushOutput; the tail feeds pendings |
 | Event-time timers never fire | they advance with watermarks only | check the watermark actually reaches the operator, including idle inputs |

@@ -49,7 +49,7 @@ Failed-case handling: <none / per case: cause, fix or deferral reason>
 
 - [ ] Flink-side transformation stays non-keyed
 - [ ] Create through the public `StateBackend::createKeyedStateBackend` wrapper (which dispatches to the `doCreateKeyedStateBackend` virtual) and use only the `KeyedStateBackend` typed API (no direct Heap construction or physical-key access)
-- [ ] Batch key/row views never escape their validity boundary; unstable cross-batch keys use `OwnedLogicalKey`
+- [ ] `StateKeyHandle` is treated as non-owning: byte views stay within the client's next-probe guarantee; Heap handles remain only in KeySelector current-batch keys, ProbeResult.distinctKeys, or entry-refcount-pinned StateMap Entries, with the first two bounded by the next probe or reclaim and Entry handles bounded by reclaim after removal and backend lifetime; other cross-batch/scope data uses serialized key bytes or extracted key columns rather than handles
 - [ ] Aggregating wiring, distinct Aggregate instances, and operator-column declarations go through the descriptor (write "not applicable + reason" for non-Aggregating states)
 - [ ] Unsupported rowKinds/aggregate capabilities fail loud; accumulate/retract paths and record-count semantics match the design
 - [ ] After removing retired entries, each batch calls `commit()` then `reclaim()`; no view crosses that boundary

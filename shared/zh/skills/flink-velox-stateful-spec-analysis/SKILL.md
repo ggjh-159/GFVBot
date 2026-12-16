@@ -58,7 +58,7 @@ spec阶段architect的可行性分析程序：从任务描述出发判定目标�
 
 ### 第2步——设施查证，定B档
 
-- 按栈边界清点四区设施：Key与typed状态面（`state/LogicalKey.h`、`state/KeyedStateBackend.h`、`state/State.h`、`state/TypedState.h`）、算子壳与样板（`StatefulOperator.h`、`agg/GroupAggregator`）、计划节点与serde（`StateKeySpec.h`、`StatefulPlanNode.h`）、Java镜像与gluten接线（velox4j的`plan/`、gluten-flink的planner）。
+- 按栈边界清点四区设施：Key与typed状态面（`state/StateKeyHandle.h`、`state/StateKeySpace.h`、`state/KeyedStateBackend.h`、`state/State.h`、`state/TypedState.h`、`state/StateRegistry.h`），实现按`state/heap/`与`state/rocksdb/`分组；算子壳与样板（`StatefulOperator.h`、`agg/GroupAggregator`）、计划节点与serde（`StateKeySpec.h`、`StatefulPlanNode.h`）、Java镜像与gluten接线（velox4j的`plan/`、gluten-flink的planner）。
 - 每区一行：设施——复用/扩展/改框架——锚点；据此定B档。
 
 ### 第3步——查矩阵定结论

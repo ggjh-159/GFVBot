@@ -17,7 +17,6 @@
 |   |                （FilterProject/TableScan/HashProbe...）    |     |
 |   | targets_       下游壳列表                                  |     |
 |   | keyedBackend_  operator-owned KeyedStateBackend（可空）    |     |
-|   | stateHandler_  状态+timer句柄（遗留路径，可空）            |     |
 |   +-----------------------------------------------------------+     |
 |                                                                      |
 |  推进：链头advanceWithFuture                                         |
@@ -31,7 +30,7 @@
   旁路：水位线沿链processWatermark（多输入合并取最小再下发）；
   timer触发进Triggerable#onEventTime/onProcessingTime（处理时间
   回调经Java mailbox回流）；checkpoint沿链snapshotState/restoreState
-  访问wrapped operator、可选legacy handler、owned keyed backend与targets。
+  访问wrapped operator、owned keyed backend与targets。
 ```
 
 | 阶段 | 入口 | 回答的问题 |
@@ -40,7 +39,7 @@
 | 2 任务 | `StatefulTask::create`/`#init`/`#initStateBackend` | 拉取式任务怎么建、状态后端怎么注入 |
 | 3 壳 | `StatefulOperator`（`StatefulOperator.h/.cpp`） | 原生算子怎么被包住、链怎么级联 |
 | 4 组装 | `StatefulPlanner::plan`/`#transformStatefulOperators` | 新算子的组装接入点在哪 |
-| 5 状态与timer | `KeyedStateBackend` typed API；`StreamOperatorStateHandler` legacy API | 新旧算子分别使用哪套状态面 |
+| 5 状态与timer | `KeyedStateBackend` typed API及其固定类型legacy工厂 | 新旧算子分别使用哪套状态面 |
 | 6 checkpoint | `StatefulOperator#snapshotState`/`#restoreState` | operator-owned backend怎样进入任务checkpoint |
 | 7 样板 | `GroupAggregator`（`agg/GroupAggregator.h/.cpp`） | typed keyed算子怎样完成一批处理 |
 
@@ -54,7 +53,7 @@
 
 ## 阶段3：壳与级联
 
-`StatefulOperator`持有内嵌原生算子、下游target列表、可空的operator-owned `keyedBackend_`，以及遗留`stateHandler_`。基类虚函数构成流式生命周期API——`initialize`、`initializeStateBackend`、`initializeState`、`isFinished`、`addInput`、`advance`、`advanceWithFuture`、`close`、`finish`、`processWatermark`、`processWatermarkStatus`、`checkWatermarkStatus`——默认实现委托内嵌算子并递归targets，纯无状态变换零代码接入。
+`StatefulOperator`持有内嵌原生算子、下游target列表与可空的operator-owned `keyedBackend_`。基类虚函数构成流式生命周期API——`initialize`、`initializeStateBackend`、`initializeState`、`isFinished`、`addInput`、`advance`、`advanceWithFuture`、`close`、`finish`、`processWatermark`、`processWatermarkStatus`、`checkWatermarkStatus`——默认实现委托内嵌算子并递归targets，纯无状态变换零代码接入。
 
 承重方法是`pushOutput`：非链尾算子的输出直接进`targets_[i]->addInput`+`advance`（递归）；链尾把元素交给task的pendings_。一次推进让数据滚到链尾或停在某个算子里（攒窗口的）——中间不经任何队列。`finish`负责排干：noMoreInput后循环getOutput直到干——窗口算子的最后一批输出在这里flush。多输入水位线合并各输入（合取最小）并在空闲状态变化时补发状态事件，与Flink的combined watermark语义一致。
 
@@ -64,26 +63,26 @@
 
 ## 阶段5：状态与timer
 
-新keyed算子使用非模板`KeyedStateBackend` typed API，不直接命名Heap物理类型，也不走`StreamOperatorStateHandler`：
+新keyed算子使用非模板`KeyedStateBackend` typed API，不直接命名Heap物理类型，也不使用固定类型legacy工厂：
 
 | API | 形态 | 典型用途 |
 |---|---|---|
 | `StateBackend::createKeyedStateBackend` | `StateKeySpec`＋task参数→`unique_ptr<KeyedStateBackend>` | 创建后端，统一检查global Key位置 |
-| `KeySelector::probe` | 输入列→`LogicalKey`、distinctKeys/distinctOf | 批内Key解析，不创建State Entry |
+| `KeySelector::probe` | 输入列→`StateKeyHandle`、distinctKeys/distinctOf | 批内Key解析，不创建State Entry |
 | `getOrCreateAggregatingState<N>` | Descriptor→`TypedAggregatingState<N>` | 聚合accumulator rows |
 | `getOrCreateValue/List/MapState<N,...>` | Descriptor→对应TypedState | 单值、序列、Map子索引 |
 | `commit()`/`reclaim()` | 每个批边界依次调用 | 提交变更并回收无Entry引用资源 |
-| `createTimerService(triggerable)` | 返回`InternalTimerService` | 事件/处理时间timer |
+| `createTimerService(triggerable)` | 固定类型legacy入口→`InternalTimerService` | legacy timer；迁移前fail loud |
 
-typed路径没有`setCurrentKey`纪律：每次State调用显式传入`LogicalKey`与Namespace。Key列只能经`extractKeyColumn`读回；跨批非稳定view必须物化为`OwnedLogicalKey`。
+typed路径没有current-key纪律：每次State调用显式传入`StateKeyHandle`与Namespace。handle不拥有任何对象；byte view只保证到该client下一次probe，Heap StateMap Entry经HeapStateKeySpace引用计数固定row，使其在Entry契约保持期间可于owning backend生命周期内稳定使用。算子经`extractKeyColumn`读键值；跨批或跨作用域保存的是序列化Key bytes或extractKeyColumn得到的键列，不是handle。
 
-遗留路径仍是每个算子一个`StreamOperatorStateHandler`，刻意对标Flink同名类，使用`ValueState<K,N,V>`等legacy接口，并在访问前`setCurrentKey`。它只服务尚未迁移的window/rank/join等legacy算子，不能与typed optional语义混为一套接口。
+legacy `ValueState<K,N,V>`/`ListState`/`MapState`接口与尚未迁移的window/join/rank算子仍然保留，但其固定类型backend入口在迁移前fail loud。个别遗留实现自己的current-key设置只留在该实现内部，不属于typed API；typed optional语义也不得与legacy可空指针语义混用。
 
 `InternalTimerService`提供`registerEventTimeTimer`/`registerProcessingTimeTimer`/`delete...`/`advanceWatermark`——事件时间timer随水位线推进触发；处理时间回调经Java mailbox回流（[运行时执行](runtime-execution.md)）。
 
 ## 阶段6：checkpoint
 
-`StatefulOperator#snapshotState`沿链递归处理四类来源：wrapped operator快照、存在时的legacy handler/Snapshotable分支、operator-owned keyed backend、targets。typed后端经`snapshot(CheckpointSink&)`产出keyed stream；walk用带`VSKR` magic/version、planNodeId与payload length的envelope封装记录，再交回Java侧。snapshot前自动执行`commit()/reclaim()`。
+`StatefulOperator#snapshotState`沿链递归处理三类来源：wrapped operator快照、operator-owned keyed backend与targets。typed后端经`snapshot(CheckpointSink&)`产出keyed stream；walk用带`VSKR` magic/version、planNodeId与payload length的envelope封装记录，再交回Java侧。snapshot前自动执行`commit()/reclaim()`。
 
 恢复顺序是construct→`initializeStateBackend`注册State→`beginRestore`→逐条匹配记录直接`restore(CheckpointSource&)`→`completeRestore`→running。walk对全部匹配流只配对一次begin/complete；`restoreBytes`仅是独立单流便捷入口。后端先验证完整schema table再写Entry，非重叠key-group流校验后跳过，重叠流只恢复分配给当前后端的范围。
 
@@ -96,10 +95,10 @@ typed路径没有`setCurrentKey`纪律：每次State调用显式传入`LogicalKe
 1. `initialize`创建聚合函数并检查计划能力；retract计划在此检查`RetractableAggregate`。
 2. `initializeStateBackend`经StateBackend公共创建入口建后端，绑定非模板KeySelector，用Descriptor注册`TypedAggregatingState<VoidNamespace>`。
 3. `addInput`只暂存记录；`advance`执行probe→`rows(...,created)`→批前镜像→accumulate/retract→批后镜像→changelog→输出。
-4. 删除退休Key后依次`commit()/reclaim()`；Key列经`extractKeyColumn`读回，算子不接触KeyTable或value RowContainer。
+4. 删除退休Key后依次`commit()/reclaim()`；Key列经`extractKeyColumn`读回，算子不接触HeapStateKeySpace或value RowContainer。
 5. `close`与析构共用幂等释放路径，按State→selector→backend close/reset顺序执行，保证Aggregate回调对象仍存活。
 
-`WindowAggregator`仍可作为legacy状态与timer的历史参考，但新keyed算子不得照抄其`setCurrentKey`、legacy State获取或旧后端创建方式。
+`WindowAggregator`仍可作为legacy状态与timer的历史参考，但新keyed算子不得照抄其固定类型State获取或旧后端创建方式；其他legacy算子的current-key处理同样不属于typed API。
 
 ## 新增场景：新增一个stateful算子
 
@@ -116,8 +115,8 @@ typed路径没有`setCurrentKey`纪律：每次State调用显式传入`LogicalKe
 
 | 症状 | 成因 | 规避 |
 |---|---|---|
-| legacy状态访问行为异常 | legacy路径访问前没`setCurrentKey` | 仅legacy路径先设当前key；typed路径显式传LogicalKey |
-| 新算子意外依赖Heap | 直接new Heap、访问KeyTable/RowContainer或手工accumulator接线 | 经StateBackend公共创建入口与typed API；Key列走extractKeyColumn |
+| legacy与typed状态语义混用 | 固定类型legacy调用或current-key设置泄入typed算子 | typed调用显式传`StateKeyHandle`；超出view作用域只保留序列化Key bytes或键列 |
+| 新算子意外依赖Heap | 直接new Heap、访问HeapStateKeySpace/RowContainer或手工accumulator接线 | 经StateBackend公共创建入口与typed API；Key列走extractKeyColumn |
 | 下游没被初始化 | 覆写`initializeState`/`initializeStateBackend`忘了递归 | 像默认实现那样递归targets |
 | 输出到不了Java | 产出没走`pushOutput` | 一切经pushOutput出去；链尾进pendings |
 | 事件时间timer不触发 | 它只随水位线推进 | 查水位线是否真到了该算子（空闲输入！） |

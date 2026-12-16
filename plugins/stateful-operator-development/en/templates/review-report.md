@@ -68,7 +68,7 @@
 | transformation stays non-keyed | | |
 | StateBackend public creation entry plus KeyedStateBackend typed API (no Heap physical access or legacy-plane calls) | | |
 | State goes only through the designed keyed typed API; no operator state substituted (substitution = required level) | | |
-| Lifecycle discipline (descriptor wiring and function lifetime / key-view bounds / idempotent close and destruction / commit+reclaim / restore phases / fail loud) | | |
+| Lifecycle discipline (descriptor wiring and function lifetime / StateKeyHandle validity scopes and bytes-or-columns-only cross-scope retention / idempotent close and destruction / commit+reclaim / restore phases / fail loud) | | |
 
 ### C3. Unit-test coverage (mandatory; missing = required level)
 

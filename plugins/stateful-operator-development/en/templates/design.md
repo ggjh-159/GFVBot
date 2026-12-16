@@ -31,7 +31,7 @@ Reuse disposition enumeration — a disposition for every facility; facilities n
 
 | Facility | Disposition (reuse directly / reuse with modification / build new / not adopted) | Notes (modification points or rejection reason) |
 |---|---|---|
-| <operator shell / KeySelector / LogicalKey / typed State / serializers / ...> | | |
+| <operator shell / KeySelector / StateKeyHandle / StateKeySpace / typed State / serializers / ...> | | |
 
 Semantic gap: <one sentence on the gap between Flink semantics and the velox status quo>
 
@@ -53,7 +53,7 @@ The selection baseline is the native Flink operator's state design: an operator 
 - Stateless facilities built in `initialize()`: <e.g. aggregate functions via makeAggregateInfos>
 - `initializeStateBackend()` five steps placement: <each step mapped to this operator's concrete objects; step one always goes through the public `StateBackend::createKeyedStateBackend` wrapper, which dispatches to `doCreateKeyedStateBackend`>
 - `addInput()`/`advance()` seven-step placement: <each step mapped to concrete actions; state the +I/-U/+U/-D triggers and the source of created>
-- Iron-rule check: the Flink-side transformation stays **non-keyed**; create state through the public `StateBackend::createKeyedStateBackend` wrapper and use only the `KeyedStateBackend` typed API (no direct Heap construction and no legacy `StreamOperatorStateHandler` plane).
+- Iron-rule check: the Flink-side transformation stays **non-keyed**; create state through the public `StateBackend::createKeyedStateBackend` wrapper and use only the `KeyedStateBackend` typed API (no direct Heap construction, physical-key access, or fixed-type legacy factories).
 
 ### 3.3 Planning and dispatch
 
@@ -80,7 +80,7 @@ Modification boundary: this table lists only files the Scope section allows — 
 - Placement of input -> addInput stash -> advance -> probe -> state resolution -> business logic -> changelog -> output: <per the seven-step pattern, item by item, with anchors>
 - Alignment list: behavior points checked one by one — Flink behavior (file:line) + this design's handling + alignment grade (exact / equivalent / consistent / phased / trimmed); equivalence needs an equivalence argument, trimming must carry a ruling basis
 - Watermark handling: <default cascade / the reason to override `processWatermark`>
-- Key-view invalidation: <next probe and commit/reclaim; where OwnedLogicalKey is required>
+- Key-handle validity and retention: <map every use to the producing StateKeySpace contract; StateKeyHandle owns nothing; a byte view is guaranteed only until that client's next probe; Heap entries pin rows by refcount within the backend-lifetime contract while probe-only rows remain reclaimable; retain serialized key bytes or extracted key columns across batches/scopes, never handles>
 - Accumulator row-handle invalidation: <the same state's next rows()/row(), remove(), and backend commit/reclaim>
 - Batch-boundary action: <when commit()/reclaim() run after removing retired entries>
 
@@ -116,8 +116,8 @@ Modification boundary: this table lists only files the Scope section allows — 
 | Pitfall (contract doc, pitfalls) | Applies? | Mitigation placement |
 |---|---|---|
 | Flink side declared keyed | | transformation non-keyed |
-| Operator accesses backend-specific physical keys | | LogicalKey plus extractKeyColumn |
-| Batch-scoped key view expires across batches | | stable reference or OwnedLogicalKey |
+| Operator accesses backend-specific physical keys | | StateKeyHandle plus extractKeyColumn |
+| Key handle escapes its producing scope | | retain serialized key bytes or extracted key columns across batches/scopes; never cache the handle |
 | Aggregate wiring/instance/lifetime error | | descriptor wiring; distinct instances; state/backend released first |
 | Legacy and typed state planes mixed | | StateBackend public creation entry plus KeyedStateBackend typed API |
 | Unimplemented RocksDB path used | | HEAP only today; ROCKSDB fails loud |

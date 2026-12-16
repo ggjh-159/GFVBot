@@ -20,7 +20,8 @@ Required: `tasks/<task-name>/architect/SPEC.md` (SPEC review passed). Optional: 
 - Reuse disposition enumeration: a disposition for every facility (reuse directly / reuse with modification / build new / not adopted); facilities not adopted are written down too, with reasons, so later readers do not re-survey them.
 - Non-default paths carry a complete mechanism: EMIT and other non-default configuration paths get their full mechanism (metadata source, emit decision, state attachments) — never just "not supported yet".
 - Mechanism choices that deviate from Flink's structure (swapping storage / channel / indexing) are escalated to pending decisions, never made silently.
-- State selection follows native Flink: an operator that uses keyed state in Flink uses keyed state here (`HeapKeyedStateBackend` typed API plus the matching handle); operator state only where Flink itself uses operator state — substitution for implementation convenience is not accepted, and a deviation is escalated to a pending decision with Flink source evidence.
+- State selection follows native Flink: an operator that uses keyed state in Flink uses the `KeyedStateBackend` typed API and matching typed handle through the `StateBackend` public creation entry here, without binding directly to the Heap physical implementation; operator state only where Flink itself uses operator state — substitution for implementation convenience is not accepted, and a deviation is escalated to a pending decision with Flink source evidence.
+- Key-scope analysis distinguishes non-owning `StateKeyHandle` uses by producing `StateKeySpace`: byte views are guaranteed only until that client's next probe, while Heap entry-pinned rows follow the refcount/backend-lifetime contract. Any cross-batch or cross-scope design retains serialized key bytes or extracted key columns, never a handle.
 - Modification boundary: impacted files and reuse dispositions land only on files the workflow's Scope section allows (plan translation, the new node class with serde registration, the planner dispatch branch, operator implementation files, unit tests, velox4j mirror classes, gluten shadow override); framework core (operator base classes, state backend and handle implementations, RowContainer, serde infrastructure, shared utilities) is read-only, and a capability gap is written as a pending decision, never as a framework change.
 
 ## Procedure
@@ -45,7 +46,7 @@ Verify each translation-chain stage and grade it honestly (complete / half-done 
 
 ### Step 3 — reuse dispositions and formula positioning
 
-- Reuse disposition enumeration: operator shell / KeySelector / LogicalKey / typed state handles / serializers, each with a disposition and notes — lands in §2.
+- Reuse disposition enumeration: operator shell / KeySelector / StateKeyHandle / StateKeySpace / typed state handles / serializers, each with a disposition and notes — lands in §2.
 - Formula positioning: new operator = the `GroupAggregator` skeleton + the delta, one sentence on where the delta concentrates — lands in §1.
 - Contract-matching placement: typed state handle selection (baseline: the step-1 native state design — keyed in Flink means keyed here), the initializeStateBackend five steps, and the addInput/advance seven steps mapped item by item onto this operator — lands in §3.
 

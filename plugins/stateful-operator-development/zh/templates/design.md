@@ -31,7 +31,7 @@
 
 | 设施 | 处置（直接复用/改造复用/新建/不采用） | 说明（改造点或否决理由） |
 |---|---|---|
-| <算子壳/KeySelector/LogicalKey/typed State/序列化器/...> | | |
+| <算子壳/KeySelector/StateKeyHandle/StateKeySpace/typed State/序列化器/...> | | |
 
 语义差距：<Flink语义与velox现状的差距一句话>
 
@@ -53,7 +53,7 @@
 - `initialize()`建的无状态设施：<如聚合函数经makeAggregateInfos>
 - `initializeStateBackend()`五步落位：<每步对应到本算子的具体对象，第一步固定走`StateBackend::createKeyedStateBackend`公共创建入口>
 - `addInput()`/`advance()`七步落位：<每步对应到本算子的具体动作，changelog规划写明+I/-U/+U/-D触发条件与created来源>
-- 铁律对照：Flink侧transformation保持**非keyed**；状态经`StateBackend`公共创建入口创建并只走`KeyedStateBackend` typed API（不直接构造Heap，不走`StreamOperatorStateHandler`旧平面）。
+- 铁律对照：Flink侧transformation保持**非keyed**；状态经`StateBackend`公共创建入口创建并只走`KeyedStateBackend` typed API（不直接构造Heap、访问物理Key或使用固定类型legacy工厂）。
 
 ### 3.3 计划与分派
 
@@ -80,7 +80,7 @@
 - 输入→addInput暂存→advance→probe→状态解析→业务→changelog→输出的每步落点：<按七步范式逐条，带锚点>
 - 对齐清单：行为要点逐条对照——Flink行为（file:line）＋本设计处理＋对齐度（精确/等价/一致/分阶段/裁剪）；等价须给等价性论证，裁剪必须带裁决依据
 - watermark处理：<默认级联/覆写`processWatermark`的理由>
-- Key view失效点：<下一次probe及commit/reclaim；需要OwnedLogicalKey的位置>
+- Key handle有效作用域与保留方式：<逐项对应产生它的StateKeySpace契约；StateKeyHandle不拥有任何对象；byte view只保证到该client下一次probe；Heap Entry按引用计数固定row并遵守backend生命周期契约，仅probe的row仍可回收；跨批/跨作用域保存序列化Key bytes或extractKeyColumn得到的键列，不是handle>
 - Accumulator row handle失效点：<同一State下一次rows()/row()、remove()及后端commit/reclaim>
 - 批边界动作：<删除退休Entry后依次`commit()`/`reclaim()`的时机>
 
@@ -116,8 +116,8 @@
 | 陷阱（契约文档§陷阱） | 是否适用 | 规避落点 |
 |---|---|---|
 | Flink侧被声明keyed | | transformation非keyed |
-| 算子直接访问后端物理Key | | LogicalKey＋extractKeyColumn |
-| 批内Key view跨批失效 | | 稳定引用或OwnedLogicalKey |
+| 算子直接访问后端物理Key | | StateKeyHandle＋extractKeyColumn |
+| Key handle越出产生它的作用域 | | 跨批/跨作用域保留序列化Key bytes或extractKeyColumn得到的键列，绝不缓存handle |
 | Aggregate wiring/实例/生命周期错误 | | Descriptor接线；独立实例；State/backend先释放 |
 | 误用legacy与typed状态面 | | StateBackend公共创建入口＋KeyedStateBackend typed API |
 | RocksDB未实现被误用 | | 当前仅HEAP；ROCKSDB fail loud |

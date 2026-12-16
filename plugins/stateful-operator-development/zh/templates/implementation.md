@@ -49,7 +49,7 @@
 
 - [ ] Flink侧transformation保持非keyed
 - [ ] 经`StateBackend::createKeyedStateBackend`公共入口创建（内部由`doCreateKeyedStateBackend`虚函数分派），只走`KeyedStateBackend` typed API（不直接构造Heap或访问物理Key）
-- [ ] 批内Key/row view不越界；跨批非稳定Key使用`OwnedLogicalKey`
+- [ ] 按非owning语义使用`StateKeyHandle`：byte view不超出该client下一次probe的有效保证；Heap handle仅可留在KeySelector当批keys、ProbeResult.distinctKeys或经Entry引用计数固定的StateMap Entry中，前两者不越过下一次probe或reclaim，Entry内handle不越过Entry删除后的reclaim或backend生命周期；其他跨批/跨作用域数据保存为序列化Key bytes或extractKeyColumn得到的键列而非handle
 - [ ] Aggregating经Descriptor完成Aggregate wiring、独立函数实例与operator columns声明（非Aggregating写"不适用＋理由"）
 - [ ] 不支持的rowKind/聚合能力fail loud；accumulate与retract路径及记录数语义符合设计
 - [ ] 每批清理退休Entry后依次调用`commit()`/`reclaim()`，view不跨过该边界

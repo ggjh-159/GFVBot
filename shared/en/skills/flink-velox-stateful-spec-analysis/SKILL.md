@@ -58,7 +58,7 @@ Required: a task description (target operator name + expected semantics). Option
 
 ### Step 2 — verify infrastructure, set tier B
 
-- Inventory the facilities in the four zones of the stack boundary: the key and typed state surface (`state/LogicalKey.h`, `state/KeyedStateBackend.h`, `state/State.h`, `state/TypedState.h`), the operator shell and exemplar (`StatefulOperator.h`, `agg/GroupAggregator`), plan nodes and serde (`StateKeySpec.h`, `StatefulPlanNode.h`), Java mirrors and gluten wiring (velox4j's `plan/`, the gluten-flink planner).
+- Inventory the facilities in the four zones of the stack boundary: the key and typed state surface (`state/StateKeyHandle.h`, `state/StateKeySpace.h`, `state/KeyedStateBackend.h`, `state/State.h`, `state/TypedState.h`, `state/StateRegistry.h`) with implementations grouped under `state/heap/` and `state/rocksdb/`; the operator shell and exemplar (`StatefulOperator.h`, `agg/GroupAggregator`), plan nodes and serde (`StateKeySpec.h`, `StatefulPlanNode.h`), Java mirrors and gluten wiring (velox4j's `plan/`, the gluten-flink planner).
 - One line per zone: facility — reuse / extend / change-framework — anchor; set tier B from these lines.
 
 ### Step 3 — look up the matrix, conclude

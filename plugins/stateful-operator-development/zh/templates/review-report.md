@@ -68,7 +68,7 @@
 | transformation保持非keyed | | |
 | StateBackend公共创建入口＋KeyedStateBackend typed API（无Heap物理访问或legacy平面调用） | | |
 | 状态只走设计选定的keyed typed API，无operator state替代（替代=必改级） | | |
-| 生命周期纪律（Descriptor接线与函数寿命/Key view边界/close与析构幂等/批边界commit+reclaim/restore阶段/fail loud） | | |
+| 生命周期纪律（Descriptor接线与函数寿命/StateKeyHandle有效作用域与跨作用域只保留Key bytes或键列/close与析构幂等/批边界commit+reclaim/restore阶段/fail loud） | | |
 
 ### C3. 单测覆盖（必查，缺失=必改级）
 
