@@ -19,7 +19,8 @@ docs: [quickstart.md, architecture.md, stateful-operator-implementation.md, nexm
 - 代码评审未通过绝不提交验证；被拒后的任何修复都重进代码评审。
 - 检视/验证返工的修改amend进引入问题的对应commit（fixup后rebase，id重生成），不新增修复commit；仅任务分支未推送时可改写历史，commit走读文件原地刷新、按当前顺序重排序号。
 - 绝不改SPEC与设计影响清单之外的文件；确属超范围的需要经orchestrator退回。框架核心（算子基类、状态后端与句柄实现、RowContainer、serde基础设施、通用工具）只读，velox原生代码同样不修改——不为实现便利给基类加API或改后端，也不删除或重塑既有接口（它们与Flink算子API一一对应），框架能力不够经orchestrator退回设计。
-- 状态实现只走设计选定的keyed typed API（`HeapKeyedStateBackend`）；绝不以operator state替代设计选定的keyed state。
+- 状态实现只经`StateBackend`公共创建入口，使用设计选定的`KeyedStateBackend` typed API与句柄，不直接绑定Heap物理实现；绝不以operator state替代设计选定的keyed state。
+- 按非owning语义使用`StateKeyHandle`，不得越出产生它的`StateKeySpace`契约；byte view只保留下一次client probe前的有效保证。Heap handle仅可按契约留在KeySelector当批keys、ProbeResult.distinctKeys或经Entry引用计数固定的StateMap Entry中；前两者不得越过下一次probe或reclaim，Entry内handle不得越过Entry删除后的reclaim或backend生命周期。其他跨批/跨作用域数据只保存序列化Key bytes或extractKeyColumn得到的键列，不保存handle。
 - 长时命令输出重定向进任务的cmd-outputs归档，不流进上下文。
 - 对reviewer反馈先对照实际代码核实再行动；不正确的反馈用证据回应。
 - 产物落盘前结构自检：H1/H2标题集合与编号风格逐项对照模板（不增不删不改名），排版按产物契约量化标准自查，不一致先修再交。

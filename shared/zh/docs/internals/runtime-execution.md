@@ -76,7 +76,7 @@ close()：解绑回调 -> 关task -> noMoreInput ->
 
 ## 阶段7：checkpoint
 
-barrier对齐时Flink调`snapshotState`→同步`task.snapshotState`（JNI）→C++沿链快照进Flink state store（具体快照什么、以及跳过序列化的RocksDB直通见[stateful算子](stateful-operator.md)）。恢复：重启后`initializeState`先于`open()`——task句柄不存在就先建session。`notifyCheckpointComplete`/`Aborted`对commit型sink透传。非RocksDB后端从store恢复native状态；RocksDB重新挂回活实例。
+barrier对齐时Flink调`snapshotState`→同步`task.snapshotState`（JNI）→C++沿链收集wrapped operator、可选legacy handler、operator-owned keyed backend与targets的快照记录，再交回Flink state store；typed keyed stream带`VSKR` envelope与planNodeId（具体格式见[stateful算子](stateful-operator.md)）。恢复时`initializeState`先于`open()`，task句柄不存在就先建session；native侧先注册State，再执行`beginRestore→逐流restore→completeRestore`，完成后才进入运行。`notifyCheckpointComplete`/`Aborted`对commit型sink透传。当前typed keyed路径只有HEAP快照实现；RocksDB声明fail loud，不能把旧桩或扩展接口描述成可用的RocksDB直通。
 
 ## 阶段8：close，按依赖逆序
 
@@ -84,7 +84,7 @@ barrier对齐时Flink调`snapshotState`→同步`task.snapshotState`（JNI）→
 
 ## 新增场景：接入新的运行时算子
 
-通常继承就够：继承`GlutenOneInputOperator`（或`GlutenTwoInputOperator`），传入planner侧造好的计划树，按想要的直通声明`RowData.class`或`StatefulRecord.class`——实际接线由JobGraph生成器的克隆决定。只在特殊生命周期时写子类（如WindowAggOperator在initializeState反射RocksDB句柄、文件sink自管提交）。覆写数据面方法时保持三段式：转Arrow→put→`processElementInternal`。新输入/输出类型扩展对应的桥工厂；不属于source/单输入/双输入三类的算子在`OffloadedJobGraphGenerator`加分支。
+通常继承就够：继承`GlutenOneInputOperator`（或`GlutenTwoInputOperator`），传入planner侧造好的计划树，按想要的直通声明`RowData.class`或`StatefulRecord.class`——实际接线由JobGraph生成器的克隆决定。只在特殊生命周期时写子类（如文件sink自管提交）；keyed状态后端类型经task参数注入，C++算子在`initializeStateBackend`经StateBackend公共创建入口创建，不需要Java子类为typed算子反射RocksDB句柄。覆写数据面方法时保持三段式：转Arrow→put→`processElementInternal`。新输入/输出类型扩展对应的桥工厂；不属于source/单输入/双输入三类的算子在`OffloadedJobGraphGenerator`加分支。
 
 ## 陷阱
 
